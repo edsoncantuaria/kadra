@@ -1,0 +1,26 @@
+{
+  "nome": "Kadra",
+  "slug": "kadra",
+  "descricao": "PWA de geração de vídeo em fila: foto e vídeo curto de movimento viram cena 9:16, com webhook assinado, polling de reserva, status ao vivo, biblioteca, créditos e auto-exclusão em 7 dias. Sem chave, simulador local honesto monta MP4 real a partir da foto.",
+  "paleta": [
+    "#E9ECE8 mesa de luz (campo da landing e do app)",
+    "#F7F8F5 folha sobre a mesa",
+    "#141519 filme e tinta",
+    "#1E2026 filme elevado",
+    "#ECEEF2 prata do filme",
+    "#D92B2B lápis de graxa (ação e marcação)",
+    "#51555E tinta secundária AA"
+  ],
+  "fontes": ["Gabarito Variable", "Martian Mono (timecode)"],
+  "forma": "tira de filme com perfurações laterais, quadros 9:16, círculo de lápis de graxa vermelho marcando o quadro escolhido, raio 10",
+  "navegacao": "rail preto de filme com perfurações verticais no desktop, barra inferior preta no celular; landing atravessada por tira de filme inclinada em rolagem contínua",
+  "anti_padrao": ["roxo gradiente de IA", "hero em 2 colunas com screenshot", "grade de cards iguais", "fundo escuro genérico de gerador"],
+  "campo": "mesa de luz clara de sala de montagem com tiras de filme pretas sobre ela",
+  "layout": "Forma: tira de filme com perfurações e círculo de lápis de graxa; Navegação: rail de filme perfurado / barra inferior; Anti-padrão: roxo gradiente de IA, hero 2 colunas, cards iguais; Campo: mesa de luz #E9ECE8 com filme #141519 e ação #D92B2B; animação-assinatura: tira de quadros rola sem parar na landing e o progresso da fila acende quadros um a um, reversível e desligada sob prefers-reduced-motion",
+  "referencias": [
+    "Runway: crédito por segundo e custo visível antes de gerar (princípio, sem o visual)",
+    "Pika/Kling web: prompt + imagem de referência como gesto central (princípio)",
+    "fal.ai queue: submit, status, webhook e polling como estados nomeados na interface (princípio)"
+  ],
+  "regua_autoavaliacao": 9.0
+}

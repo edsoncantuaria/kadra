@@ -1,0 +1,138 @@
+# Kadra — foto parada, cena em movimento
+
+PWA de geração de vídeo em fila: uma foto (e, se quiser, um vídeo curto de
+movimento de até 15s) entra na fila e volta como cena 9:16 pronta para baixar
+e compartilhar. Status ao vivo, biblioteca, créditos e auto-exclusão dos
+arquivos após 7 dias.
+
+![Landing da Kadra em 1440px](capturas/landing-1440.png)
+
+| Criar | Biblioteca | Celular |
+|---|---|---|
+| ![Tela de criar](capturas/criar-1440.png) | ![Biblioteca](capturas/biblioteca-1440.png) | ![Landing no celular](capturas/landing-390.png) |
+
+## Modo teste (padrão, sem custo)
+
+Sem chave configurada, nenhum provedor pago é chamado. Um simulador local
+monta um MP4 real a partir da foto enviada (movimento de câmera via ffmpeg),
+com selo **SIMULADOR** queimado no quadro e rótulo de modo teste em toda a
+interface. O fluxo inteiro funciona: criar → fila → processando → pronto →
+biblioteca → baixar/compartilhar, com créditos, cancelamento e estorno.
+
+Conta demo (criada no primeiro boot): `demo@kadra.app` / `kadra1234`, com
+24 créditos e três cenas de exemplo na biblioteca.
+
+## Ligando o provedor real (fal.ai)
+
+A chave entra **só no servidor**, fora do git:
+
+```bash
+cp .env.example .env
+# edite .env e preencha:
+# FAL_KEY=<chave do fal.ai>
+# PUBLIC_URL=https://seu-dominio.example   # HTTPS público, para webhook e download da foto
+npm run build
+npm start
+```
+
+Com `FAL_KEY` presente, o envio vai para a fila do fal.ai
+(`https://queue.fal.run/<modelo>`, header `Authorization: Key <FAL_KEY>`),
+com `fal_webhook` apontando para `PUBLIC_URL/api/webhooks/fal`. Modelos
+configurados: Kling 2.6 Pro, Luma Ray 2 e MiniMax Hailuo (catálogo em
+`src/domain.ts`, fácil de trocar o endpoint).
+
+## Como a fila funciona
+
+```mermaid
+sequenceDiagram
+    participant App as PWA
+    participant Kadra as Servidor Kadra
+    participant Fal as fal.ai (fila)
+    App->>Kadra: foto + vídeo ≤15s + cena (multipart)
+    Kadra->>Kadra: valida tipo/tamanho/duração, debita créditos
+    Kadra->>Fal: POST queue.fal.run/<modelo>?fal_webhook=...
+    Fal-->>Kadra: request_id
+    Kadra-->>App: Na fila (SSE)
+    Fal->>Kadra: webhook assinado (Ed25519 via JWKS)
+    Kadra->>Kadra: baixa o MP4, marca Pronto
+    Kadra-->>App: Pronto (SSE) → biblioteca, download, link
+    Note over Kadra: sem webhook, polling de reserva consulta o status;<br/>erro/cancelamento estorna créditos;<br/>arquivos somem após 7 dias
+```
+
+- **Webhook verificado**: assinatura Ed25519 sobre
+  `request_id \n user_id \n timestamp \n sha256(corpo)`, chaves do JWKS
+  oficial (`https://rest.fal.ai/.well-known/jwks.json`), tolerância de ±300s,
+  handler idempotente para reentregas.
+- **Polling de reserva**: um worker consulta o status de jobs ativos; se o
+  webhook não chegar, o resultado é buscado do mesmo jeito.
+- **Retentativa**: envio ao provedor tenta 3 vezes; erro final estorna os
+  créditos e mostra o motivo.
+- **Auto-exclusão**: `expira_em` por job (padrão 7 dias); o worker apaga foto,
+  referência e resultado e marca a geração como expirada.
+- **Limite de custo**: créditos por geração (5s a partir de 4), limite diário
+  configurável e saldo debitado antes do envio.
+
+## Créditos e pagamento (demo)
+
+Planos Avulso (10 créditos), Criador (60/mês) e Estúdio (200/mês), valores de
+demonstração rotulados. Checkout completo: Pix, boleto ou cartão em 1–12x
+(parcela mínima de R$ 5), opção de pagar metade agora e o restante em 7 dias
+com créditos liberados já, botão para quitar o restante, recibo imprimível e
+extrato de créditos. Nenhuma cobrança real é feita nesta versão.
+
+## PWA offline-first
+
+Manifest + service worker: o app instala na tela inicial, a biblioteca em
+cache continua visível sem conexão e uma criação feita offline fica guardada
+no aparelho e é enviada sozinha ao reconectar.
+
+## Rodando
+
+Requer Node ≥ 22.5 e `ffmpeg` no PATH (usado pelo simulador).
+
+```bash
+npm install
+npm run build
+npm start            # http://localhost:4317
+```
+
+Desenvolvimento: `npm run dev` (servidor com watch + Vite com proxy).
+
+## Verificação
+
+```bash
+npm run check        # typecheck + lint + formato
+npm test             # vitest: domínio, cliente fal.ai, webhook, API completa
+npm run build && npm run test:e2e   # playwright: ciclo completo, axe, PWA
+npm run screenshots  # capturas 1440/390 em capturas/
+```
+
+## Estrutura
+
+```
+src/        servidor Hono + SQLite (node:sqlite): auth, jobs, fila, webhook,
+            créditos/pagamento, simulador ffmpeg, cliente fal.ai
+web/        PWA em TypeScript (sem framework): landing, criar, fila,
+            biblioteca, créditos, página pública de compartilhamento
+test/       testes de unidade e integração
+e2e/        testes de navegador
+docs/       identidade visual e arquitetura
+capturas/   prints 1440/390
+```
+
+## Configuração
+
+| Variável | Padrão | Uso |
+|---|---|---|
+| `PORT` | `4317` | porta do servidor |
+| `FAL_KEY` | vazio | chave do fal.ai; vazia = modo teste |
+| `PUBLIC_URL` | vazio | URL HTTPS pública (webhook + foto para o provedor) |
+| `KADRA_DATA_DIR` | `data` | SQLite e arquivos de geração |
+| `KADRA_RETENTION_DAYS` | `7` | dias até a auto-exclusão |
+| `KADRA_DAILY_LIMIT` | `20` | gerações por usuário/dia |
+| `SESSION_SECRET` | dev | troque em produção |
+
+Identidade e decisões de design: [docs/identidade.md](docs/identidade.md).
+Arquitetura e fluxo da fila: [docs/arquitetura.md](docs/arquitetura.md).
+
+Licença MIT.
