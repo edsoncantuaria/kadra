@@ -2,6 +2,7 @@ import "@fontsource-variable/gabarito";
 import "@fontsource/martian-mono/400.css";
 import "@fontsource/martian-mono/700.css";
 import "./styles.css";
+import { createMorph } from "morphicons/dom";
 
 interface Usuario {
   id: string;
@@ -173,10 +174,15 @@ interface OpcaoCombo {
   rotulo: string;
   detalhe?: string;
 }
+/* Chevron de estado (fechado/aberto) com morph de mola na cor do sistema. */
+const CHEVRON_FECHADO = "M6 9l6 6 6-6";
+const CHEVRON_ABERTO = "M6 15l6-6 6 6";
+const morphsCombo = new WeakMap<HTMLElement, ReturnType<typeof createMorph>>();
+
 function comboHtml(id: string, opcoes: OpcaoCombo[], valor: string): string {
   const atual = opcoes.find((o) => o.valor === valor) ?? opcoes[0];
   return `<div class="combo" data-combo="${id}" data-valor="${esc(atual.valor)}">
-    <button type="button" aria-haspopup="listbox" aria-expanded="false">${esc(atual.rotulo)}</button>
+    <button type="button" aria-haspopup="listbox" aria-expanded="false"><span data-combo-rotulo>${esc(atual.rotulo)}</span><span class="combo-seta" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="${CHEVRON_FECHADO}"/></svg></span></button>
     <div class="combo-lista" role="listbox" hidden>
       ${opcoes
         .map(
@@ -197,25 +203,42 @@ function ligarCombos(
   raiz.querySelectorAll<HTMLElement>("[data-combo]").forEach((combo) => {
     const botao = combo.querySelector(":scope > button") as HTMLButtonElement;
     const lista = combo.querySelector(".combo-lista") as HTMLElement;
+    const morph = createMorph(
+      botao.querySelector("path") as SVGPathElement,
+      CHEVRON_FECHADO,
+      { reducedMotion: "user", strokeWidth: 2.6 },
+    );
+    morphsCombo.set(combo, morph);
     botao.addEventListener("click", () => {
       const abrir = lista.hidden;
-      document
-        .querySelectorAll(".combo-lista")
-        .forEach((l) => ((l as HTMLElement).hidden = true));
+      document.querySelectorAll<HTMLElement>(".combo").forEach((outro) => {
+        if (outro === combo) return;
+        (outro.querySelector(".combo-lista") as HTMLElement).hidden = true;
+        outro.classList.remove("aberto");
+        outro
+          .querySelector(":scope > button")
+          ?.setAttribute("aria-expanded", "false");
+        morphsCombo.get(outro)?.morphTo(CHEVRON_FECHADO);
+      });
       lista.hidden = !abrir;
       combo.classList.toggle("aberto", abrir);
       botao.setAttribute("aria-expanded", String(abrir));
+      morph.morphTo(abrir ? CHEVRON_ABERTO : CHEVRON_FECHADO);
     });
     lista
       .querySelectorAll<HTMLButtonElement>("button[data-valor]")
       .forEach((op) => {
         op.addEventListener("click", () => {
           combo.dataset.valor = op.dataset.valor;
-          botao.textContent =
-            op.querySelector("span")?.childNodes[0]?.textContent ??
-            op.textContent;
+          const rotulo = botao.querySelector("[data-combo-rotulo]");
+          if (rotulo)
+            rotulo.textContent =
+              op.querySelector("span")?.childNodes[0]?.textContent ??
+              op.textContent;
           lista.hidden = true;
           combo.classList.remove("aberto");
+          botao.setAttribute("aria-expanded", "false");
+          morph.morphTo(CHEVRON_FECHADO);
           lista
             .querySelectorAll("button")
             .forEach((b) => b.classList.toggle("marcado", b === op));
@@ -229,9 +252,14 @@ document.addEventListener("click", (e) => {
     document
       .querySelectorAll<HTMLElement>(".combo-lista")
       .forEach((l) => (l.hidden = true));
-    document
-      .querySelectorAll(".combo.aberto")
-      .forEach((c) => c.classList.remove("aberto"));
+    document.querySelectorAll<HTMLElement>(".combo.aberto").forEach((c) => {
+      c.classList.remove("aberto");
+      c.querySelector(":scope > button")?.setAttribute(
+        "aria-expanded",
+        "false",
+      );
+      morphsCombo.get(c)?.morphTo(CHEVRON_FECHADO);
+    });
   }
 });
 function valorCombo(id: string): string {

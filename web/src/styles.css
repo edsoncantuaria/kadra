@@ -719,20 +719,14 @@ textarea:focus {
   font-weight: 650;
   position: relative;
 }
-.combo > button::after {
-  content: "";
+.combo-seta {
   position: absolute;
-  right: 16px;
+  right: 14px;
   top: 50%;
-  width: 9px;
-  height: 9px;
-  border-right: 2.5px solid var(--tinta-2);
-  border-bottom: 2.5px solid var(--tinta-2);
-  transform: translateY(-70%) rotate(45deg);
-  transition: transform 0.15s ease;
-}
-.combo.aberto > button::after {
-  transform: translateY(-30%) rotate(225deg);
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--tinta-2);
+  pointer-events: none;
 }
 .combo-lista {
   position: absolute;
