@@ -23,5 +23,5 @@ npm start        # http://localhost:4317
 npm run check && npm test && npm run test:e2e
 ```
 
-Requires Node ≥ 22.5 and `ffmpeg` on PATH. Full documentation in Portuguese:
-[README.md](README.md). MIT license.
+Requires Node ≥ 22.5 and `ffmpeg` on PATH. Full documentation in English:
+[README.md](README.md) · Portuguese: [README.pt-BR.md](README.pt-BR.md). MIT license.
