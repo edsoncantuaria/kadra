@@ -1,0 +1,185 @@
+import { locale, t, tOu } from "../i18n";
+import {
+  api,
+  estado,
+  postar,
+  reais,
+  SALDO_BAIXO,
+  type Pedido,
+  type Plano,
+} from "../state";
+import {
+  $,
+  abrirModal,
+  aoClicar,
+  comboHtml,
+  esc,
+  fecharModal,
+  ligarCombos,
+  toast,
+  valorCombo,
+} from "../ui";
+import { atualizarShell, cabecalho, shell } from "./shell";
+
+const nomePacote = (id: string) => tOu(`pack.${id}`, id);
+const data = (iso: string) => new Date(iso).toLocaleDateString(locale());
+const forma = (p: Pedido) =>
+  p.metodo === "cartao"
+    ? `${t("pay.cartao")} ${p.parcelas}x`
+    : tOu(`pay.${p.metodo}`, p.metodo);
+const situacao = (p: Pedido) =>
+  t(p.status === "pago" ? "bill.paid" : "bill.partial");
+const restante = (p: Pedido) =>
+  `${reais(p.restanteCentavos)}${p.venceEm ? ` · ${data(p.venceEm)}` : ""}`;
+
+export async function telaCreditos() {
+  const main = shell("creditos");
+  estado.aoAtualizar = atualizarShell;
+  const titulo = cabecalho(t("bill.title"));
+  main.innerHTML = titulo;
+  let pedidos: Pedido[];
+  try {
+    const r = await api<{ creditos: number; pedidos: Pedido[] }>(
+      "/api/creditos",
+    );
+    pedidos = r.pedidos;
+    if (estado.usuario) estado.usuario.creditos = r.creditos;
+  } catch (err) {
+    return toast((err as Error).message, true);
+  }
+  if (!main.isConnected) return; // a rota mudou durante a carga
+  atualizarShell();
+  const saldo = estado.usuario?.creditos ?? 0;
+  main.innerHTML = `${titulo}
+    <p class="saldo"><strong class="mono">${saldo}</strong> ${t("bill.balance")}
+      ${saldo < SALDO_BAIXO ? `<span class="aviso-saldo">${t("account.low")}</span>` : ""}</p>
+    <section><h2>${t("bill.buy")}</h2><ul class="pacotes">
+      ${(estado.cfg?.planos ?? [])
+        .map(
+          (p) =>
+            `<li><span>${nomePacote(p.id)}</span><span class="mono">${t("account.balance", { n: p.creditos })}</span><span class="mono">${reais(p.precoCentavos)}</span><button type="button" class="btn btn-accent" data-pacote="${p.id}">${t("bill.buy")}</button></li>`,
+        )
+        .join("")}</ul></section>
+    <section><h2>${t("bill.history")}</h2>
+      ${
+        pedidos.length
+          ? `<div class="rolagem" tabindex="0" role="region" aria-label="${t("bill.history")}"><table><thead><tr>${(["receipt.n", "pack", "total", "method", "status", "actions"] as const).map((c) => `<th>${t(`bill.${c}`)}</th>`).join("")}</tr></thead><tbody>
+        ${pedidos
+          .map(
+            (p) =>
+              `<tr><td class="mono">${esc(p.recibo)}</td><td>${nomePacote(p.plano)}</td>
+              <td class="mono">${reais(p.totalCentavos)}${p.restanteCentavos ? `<small>${t("bill.due")}: ${restante(p)}</small>` : ""}</td>
+              <td>${forma(p)}</td><td class="${p.status}">${situacao(p)}</td>
+              <td><button type="button" class="btn" data-recibo="${p.id}">${t("bill.receipt.n")}</button>
+              ${p.status === "parcial" ? `<button type="button" class="btn btn-accent" data-quitar="${p.id}">${t("bill.payrest")}</button>` : ""}</td></tr>`,
+          )
+          .join("")}</tbody></table></div>`
+          : `<p class="apoio">${t("bill.none")}</p>`
+      }</section>`;
+  aoClicar(main, "[data-pacote]", (b) => {
+    const plano = estado.cfg?.planos.find((p) => p.id === b.dataset.pacote);
+    if (plano) abrirCheckout(plano);
+  });
+  aoClicar(main, "[data-recibo]", (b) => {
+    const pedido = pedidos.find((p) => p.id === b.dataset.recibo);
+    if (pedido) abrirRecibo(pedido);
+  });
+  aoClicar(main, "[data-quitar]", async (b) => {
+    b.disabled = true;
+    try {
+      await postar(`/api/creditos/pedidos/${b.dataset.quitar}/quitar`);
+      toast(t("toast.settled"));
+      void telaCreditos();
+    } catch (err) {
+      b.disabled = false;
+      toast((err as Error).message, true);
+    }
+  });
+}
+
+const linha = (rotulo: string, valor: string | number) =>
+  `<div><dt>${rotulo}</dt><dd class="mono">${valor}</dd></div>`;
+
+function abrirRecibo(p: Pedido) {
+  const d = abrirModal(
+    `${t("bill.receipt.n")} ${esc(p.recibo)}`,
+    `<dl class="ficha">${linha(t("bill.pack"), nomePacote(p.plano))}
+      ${linha(t("pay.released"), p.creditos)}
+      ${linha(t("bill.total"), reais(p.totalCentavos))}
+      ${linha(t("bill.paidnow"), reais(p.pagoCentavos))}
+      ${p.restanteCentavos ? linha(t("bill.due"), restante(p)) : ""}
+      ${linha(t("bill.method"), forma(p))}
+      ${linha(t("bill.status"), situacao(p))}</dl>
+     <p class="apoio">${t("pay.nocharge")}</p>
+     <button type="button" class="btn" data-imprimir>${t("bill.print")}</button>`,
+  );
+  aoClicar(d, "[data-imprimir]", () => window.print());
+}
+
+function abrirCheckout(plano: Plano) {
+  let metodo = "pix";
+  let parcial = false;
+  const parcelas = Array.from({ length: 12 }, (_, i) => i + 1)
+    .filter((n) => n === 1 || plano.precoCentavos / n >= 500)
+    .map((n) => ({
+      valor: String(n),
+      rotulo: `${n}x ${reais(Math.ceil(plano.precoCentavos / n))}`,
+    }));
+  const d = abrirModal(
+    `${nomePacote(plano.id)} · ${t("account.balance", { n: plano.creditos })}`,
+    `<div class="abas" role="group" aria-label="${t("bill.method")}">
+      ${(["pix", "cartao", "boleto"] as const).map((m) => `<button type="button" data-metodo="${m}" aria-pressed="${m === metodo}">${t(`pay.${m}`)}</button>`).join("")}</div>
+     <div data-parcelas hidden>${comboHtml("parcelas", t("pay.installments"), parcelas, "1")}</div>
+     <div class="alternar"><div><strong>${t("pay.half")}</strong><small>${t("pay.half.p")}</small></div>
+       <button type="button" role="switch" aria-checked="false" aria-label="${t("pay.half")}" data-metade></button></div>
+     <dl class="ficha" data-resumo></dl>
+     <p class="apoio">${t("pay.nocharge")}</p>
+     <p class="erro-campo" role="alert"></p>
+     <button type="button" class="btn btn-accent btn-grande" data-confirmar>${t("pay.confirm")}</button>`,
+  );
+  const nParcelas = () =>
+    metodo === "cartao" ? Number(valorCombo("parcelas")) : 1;
+  const resumo = () => {
+    const agora = parcial
+      ? Math.ceil(plano.precoCentavos / 2)
+      : plano.precoCentavos;
+    const n = nParcelas();
+    $("[data-resumo]", d).innerHTML = `
+      ${linha(t("bill.total"), reais(plano.precoCentavos))}
+      ${linha(t("pay.now"), n > 1 ? `${n}x ${reais(Math.ceil(agora / n))}` : reais(agora))}
+      ${parcial ? linha(t("pay.later"), reais(plano.precoCentavos - agora)) : ""}
+      ${linha(t("pay.released"), plano.creditos)}`;
+  };
+  ligarCombos(d, resumo);
+  aoClicar(d, "[data-metodo]", (b) => {
+    metodo = b.dataset.metodo as string;
+    d.querySelectorAll("[data-metodo]").forEach((o) =>
+      o.setAttribute("aria-pressed", String(o === b)),
+    );
+    $("[data-parcelas]", d).hidden = metodo !== "cartao";
+    resumo();
+  });
+  aoClicar(d, "[data-metade]", (b) => {
+    parcial = !parcial;
+    b.setAttribute("aria-checked", String(parcial));
+    resumo();
+  });
+  aoClicar(d, "[data-confirmar]", async (b) => {
+    b.disabled = true;
+    try {
+      const r = await postar<{ pedido: Pedido; creditos: number }>(
+        "/api/creditos/checkout",
+        { plano: plano.id, metodo, parcelas: nParcelas(), parcial },
+      );
+      if (estado.usuario) estado.usuario.creditos = r.creditos;
+      fecharModal();
+      await telaCreditos();
+      abrirRecibo(r.pedido);
+      toast(t("toast.credits", { n: r.creditos }));
+    } catch (err) {
+      b.disabled = false;
+      $(".erro-campo", d).textContent = (err as Error).message;
+    }
+  });
+  resumo();
+}

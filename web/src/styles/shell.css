@@ -1,0 +1,125 @@
+.studio {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.trilho {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  height: 100dvh;
+  padding: 12px 0;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+.trilho .marca span {
+  display: none;
+}
+.trilho nav {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.trilho nav a,
+.barra a {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 10px 2px;
+  color: var(--ink2);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.trilho nav a[aria-current] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.badge {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 22px);
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 10px;
+  text-align: center;
+}
+.avatar {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--raio);
+  background: var(--recess);
+  font-weight: 800;
+}
+.trilho .avatar {
+  margin-top: auto;
+}
+.alerta-saldo {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--erro);
+}
+#conta-menu {
+  position: fixed;
+  inset: auto auto 12px 96px;
+  width: 260px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--raio);
+  background: var(--recess);
+  color: var(--ink);
+}
+#conta-menu:popover-open {
+  display: grid;
+  gap: 6px;
+  animation: entrar 0.25s ease;
+}
+#conta-menu small {
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+#conta-menu a,
+#conta-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+}
+.topo-movel,
+.barra {
+  display: none;
+}
+.conteudo {
+  width: 100%;
+  max-width: 1200px;
+  padding: clamp(16px, 3vw, 36px);
+}
+.cabecalho {
+  margin-bottom: 20px;
+}
+.cabecalho h1 {
+  font-size: 32px;
+}

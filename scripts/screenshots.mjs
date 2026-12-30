@@ -38,10 +38,12 @@ try {
     const page = await browser.newPage({ viewport: { width, height } });
     page.setDefaultTimeout(20000);
     await page.goto(base);
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(3800);
     await page.screenshot({ path: `capturas/landing-${nome}.png` });
     await page.goto(`${base}/#/entrar`);
-    await page.getByRole("button", { name: "Entrar", exact: true }).click();
+    await page.getByLabel("Email").fill("studio@kadra.app");
+    await page.getByLabel("Password").fill("kadra1234");
+    await page.getByRole("button", { name: "Sign in" }).click();
     await page.waitForTimeout(4800);
     await page.screenshot({ path: `capturas/criar-${nome}.png` });
     await page.evaluate(() => {

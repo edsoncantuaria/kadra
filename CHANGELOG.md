@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 — 2026-12-30
+
+- Identidade nova: cinema obsidian + electric acid-lime, raios 3–4px, faixa de
+  filme interativa na landing; interface em EN, pt-BR e es.
+- Navegação do estúdio só com Create, Queue e Library; Credits & Billing e Sign
+  out no menu da conta.
+- Link de compartilhamento verificável (hash, até 24h, código do clipe e
+  confirmação). Links antigos `#/v/…` deixam de funcionar.
+- Exclusão automática passa de 7 dias para 24h por padrão.
+- Selo de simulador e credenciais preenchidas removidos da interface.
+- Correções: formulário de criação não é mais apagado por eventos da fila; o
+  service worker deixou de tentar cachear o stream de status.
+
 ## 1.0.0 — 2026-12-14
 
 - PWA instalável offline-first: foto + vídeo de movimento (até 15s) → fila → cena 9:16.

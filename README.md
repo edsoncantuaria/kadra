@@ -5,7 +5,7 @@
 Queue-based AI video PWA: a photo (and, if wanted, a short motion-reference
 clip up to 15s) goes into the queue and comes back as a 9:16 scene ready to
 download and share. Live status, library, credits and automatic file deletion
-after 7 days.
+after 24 hours.
 
 ![Kadra landing page at 1440px](capturas/landing-1440.png)
 
@@ -13,16 +13,15 @@ after 7 days.
 |---|---|---|
 | ![Create screen](capturas/criar-1440.png) | ![Library](capturas/biblioteca-1440.png) | ![Landing page on mobile](capturas/landing-390.png) |
 
-## Test mode (default, no cost)
+## Running without a key (default, no cost)
 
-Without a configured key, no paid provider is called. A local simulator
-builds a real MP4 from the uploaded photo (camera movement via ffmpeg), with
-a **SIMULADOR** stamp burned into the frame and a test-mode label across the
-whole interface. The entire flow works: create → queue → processing → ready →
-library → download/share, with credits, cancellation and refund.
+Without `FAL_KEY`, no paid provider is called: a local simulator builds a real
+MP4 from the uploaded photo (camera movement via ffmpeg). The whole flow works:
+create → queue → rendering → ready → library → download/share, with credits,
+cancellation and refund.
 
-Demo account (created on first boot): `demo@kadra.app` / `kadra1234`, with
-24 credits and three sample scenes in the library.
+The first boot seeds a local account, `studio@kadra.app` / `kadra1234`, with 24
+credits and three sample scenes. Set `KADRA_SEED=0` on any public server.
 
 ## Enabling the real provider (fal.ai)
 
@@ -58,7 +57,7 @@ sequenceDiagram
     Fal->>Kadra: signed webhook (Ed25519 via JWKS)
     Kadra->>Kadra: download the MP4, mark Ready
     Kadra-->>App: Ready (SSE) → library, download, link
-    Note over Kadra: without a webhook, fallback polling checks status;<br/>error/cancellation refunds credits;<br/>files disappear after 7 days
+    Note over Kadra: without a webhook, fallback polling checks status;<br/>error/cancellation refunds credits;<br/>files disappear after 24h
 ```
 
 - **Verified webhook**: Ed25519 signature over
@@ -69,20 +68,25 @@ sequenceDiagram
   webhook does not arrive, the result is fetched the same way.
 - **Retry**: submission to the provider tries 3 times; a final error refunds
   the credits and shows the reason.
-- **Automatic deletion**: `expira_em` per job (default 7 days); the worker
+- **Automatic deletion**: `expira_em` per job (default 1 day); the worker
   deletes photo, reference and result and marks the generation as expired.
 - **Cost limit**: credits per generation (5s from 4), configurable daily
   limit and balance debited before submission.
 
-## Credits and payment (demo)
+## Credits & Billing
 
-Plans Avulso (10 credits), Criador (60/month) and Estúdio (200/month),
-labeled demo prices. Full checkout: Pix, boleto or card in 1–12 installments
-(minimum installment of R$ 5), option to pay half now and the rest in 7 days
-with credits released immediately, button to settle the remainder, printable
-receipt and credit statement. No real charge is made in this version.
+Reached from the account menu. Single (10 credits), Creator (60) and Studio
+(200) one-off packs: Pix, boleto or card in 1–12 installments (minimum R$ 5),
+half now and the rest in 7 days, billing history and printable receipt. No
+payment gateway is connected: orders are recorded and **no money is charged**.
 
-![Credits and demo payment](capturas/creditos-1440.png)
+![Credits & Billing](capturas/creditos-1440.png)
+
+## Share links
+
+A ready video gets a public link valid for at most 24 hours. Only the token
+hash is stored; the page shows issuer, clip code and expiry, and asks for
+confirmation before showing the video.
 
 ## Offline-first PWA
 
@@ -117,7 +121,7 @@ npm run screenshots  # 1440/390 screenshots in capturas/
 src/        Hono + SQLite (node:sqlite) server: auth, jobs, queue, webhook,
             credits/payment, ffmpeg simulator, fal.ai client
 web/        TypeScript PWA (no framework): landing, create, queue,
-            library, credits, public share page
+            library, billing, public share page (EN, pt-BR, es)
 test/       unit and integration tests
 e2e/        browser tests
 docs/       visual identity and architecture
@@ -129,14 +133,14 @@ capturas/   1440/390 screenshots
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `4317` | server port |
-| `FAL_KEY` | empty | fal.ai key; empty = test mode |
+| `FAL_KEY` | empty | fal.ai key; empty = local simulator |
 | `PUBLIC_URL` | empty | public HTTPS URL (webhook + photo for the provider) |
 | `KADRA_DATA_DIR` | `data` | SQLite and generation files |
-| `KADRA_RETENTION_DAYS` | `7` | days until automatic deletion |
+| `KADRA_RETENTION_DAYS` | `1` | days until automatic deletion |
 | `KADRA_DAILY_LIMIT` | `20` | generations per user/day |
-| `KADRA_SIM_MS` | `9000` | test-mode simulator duration in ms |
+| `KADRA_SIM_MS` | `9000` | local simulator duration in ms |
 | `KADRA_POLL_MS` | `4000` | fallback polling interval in ms |
-| `KADRA_SEED` | `1` | `0` disables demo account and sample scenes on boot |
+| `KADRA_SEED` | `1` | `0` disables the seeded account and sample scenes on boot |
 | `SESSION_SECRET` | dev | change in production |
 
 Design identity and decisions: [docs/identidade.md](docs/identidade.md).

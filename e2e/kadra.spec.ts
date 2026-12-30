@@ -1,80 +1,197 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQMAAAD+wSzIAAAABlBMVEX///+/v7+jQ3Y5AAAADklEQVQI12P4AIX8EAgALgAD/aNpbtEAAAAASUVORK5CYII=",
   "base64",
 );
+const PROMPT = "Window light sweeps across the portrait";
 
-test("landing apresenta o produto e passa no axe", async ({ page }) => {
-  await page.goto("/");
-  await expect(
-    page.getByRole("heading", { name: /Foto parada/ }),
-  ).toBeVisible();
-  await expect(page.getByText("Modo teste: simulador local")).toBeVisible();
+async function semViolacoes(page: Page) {
+  // Mede o estado final, não o meio do fade de entrada.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished)),
+  );
   const axe = await new AxeBuilder({ page }).analyze();
   expect(
     axe.violations.filter((v) =>
       ["serious", "critical"].includes(v.impact ?? ""),
     ),
   ).toEqual([]);
-});
+}
 
-test("ciclo completo: entrar, criar, fila, biblioteca, baixar", async ({
+async function semOverflow(page: Page) {
+  const sobra = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(sobra).toBeLessThanOrEqual(0);
+}
+
+const rolagem = (page: Page) =>
+  page.evaluate(() => document.body.style.overflow);
+
+async function cadastrar(page: Page) {
+  await page.goto("/#/cadastro");
+  await page.getByLabel("Name").fill("Ana Lima");
+  await page.getByLabel("Email").fill(`ana${Date.now()}@example.com`);
+  await page.getByLabel("Password").fill("senha1234");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Create", exact: true }),
+  ).toBeVisible();
+}
+
+test("landing: sem planos nem modo teste, três idiomas e axe", async ({
   page,
 }) => {
-  await page.goto("/#/entrar");
-  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Criar vídeo" }),
+    page.getByRole("heading", { level: 1, name: /Still frame in/ }),
   ).toBeVisible();
+  await expect(page.getByRole("link", { name: /plans|credits/i })).toHaveCount(
+    0,
+  );
+  await expect(page.locator("body")).not.toContainText(
+    /modo teste|test mode|demo/i,
+  );
+  await page.getByRole("button", { name: "Orbit" }).click();
+  await expect(page.locator('[aria-current="step"]')).toHaveText(
+    /Ready · Auto-delete 24h/,
+  );
+  await semViolacoes(page);
+  await page.getByRole("button", { name: "PT", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "Entra a foto",
+  );
+  await page.getByRole("button", { name: "ES", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(
+    "Entra la foto",
+  );
+});
+
+test("login sem credenciais preenchidas e erro traduzido", async ({ page }) => {
+  await page.goto("/#/entrar");
+  await expect(page.getByLabel("Email")).toHaveValue("");
+  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.locator("body")).not.toContainText("@kadra.app");
+  await page.getByLabel("Email").fill("nobody@example.com");
+  await page.getByLabel("Password").fill("wrong-password");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Wrong email or password.");
+  await semViolacoes(page);
+});
+
+test("estúdio: criar, fila, biblioteca, link verificável, cobrança e exclusão", async ({
+  page,
+  browser,
+}) => {
+  await cadastrar(page);
+  const nav = page.locator(".trilho nav");
+  await expect(nav.getByRole("link")).toHaveText([
+    "Create",
+    /Queue/,
+    "Library",
+  ]);
+  await semViolacoes(page);
 
   await page.locator("#input-foto").setInputFiles({
-    name: "foto.png",
+    name: "photo.png",
     mimeType: "image/png",
     buffer: PNG,
   });
+  await page.getByLabel("Scene prompt").fill(PROMPT);
+  await page.getByRole("button", { name: "Queue render" }).click();
+  await expect(page.getByRole("heading", { name: "Queue" })).toBeVisible();
+  await page.getByRole("button", { name: "Completed" }).click();
   await page
-    .locator("#prompt")
-    .fill("Retrato ganha respiro, luz da janela varre o rosto");
-  await page.getByRole("button", { name: "Enviar para a fila" }).click();
+    .getByRole("button", { name: "Open in Library" })
+    .click({ timeout: 30000 });
 
-  await expect(page.getByRole("heading", { name: "Fila" })).toBeVisible();
-  await expect(page.getByText("Pronto").first()).toBeVisible({
-    timeout: 30000,
-  });
+  const modal = page.locator("dialog[open]");
+  await expect(modal.locator("video")).toBeVisible();
+  expect(await rolagem(page)).toBe("hidden");
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect.poll(() => rolagem(page)).toBe("");
 
-  await page.evaluate(() => {
-    location.hash = "#/biblioteca";
-  });
-  await expect(page.getByRole("heading", { name: "Biblioteca" })).toBeVisible();
-  await page.locator(".biblio-item").first().click();
-  await expect(page.locator(".modal video")).toBeVisible();
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Baixar vídeo" }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toContain("kadra-");
+  await page.getByRole("button", { name: "16:9", exact: true }).click();
+  await expect(page.getByText("No scenes here")).toBeVisible();
+  await page.getByRole("button", { name: "9:16", exact: true }).click();
+  await page.getByLabel("Search by prompt").fill("window");
+  await expect(page.getByRole("heading", { name: PROMPT })).toBeVisible();
+  await semViolacoes(page);
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download" }).click();
+  expect((await download).suggestedFilename()).toContain("kadra-");
+
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(modal).toContainText("Kadra Studio");
+  const url = await modal.getByLabel("Public link").inputValue();
+  const codigo = await modal.locator(".codigo").innerText();
+  await semViolacoes(page);
+  await page.keyboard.press("Escape");
+
+  const visitante = await (await browser.newContext()).newPage();
+  await visitante.goto(url);
+  await expect(visitante.locator(".codigo")).toHaveText(codigo);
+  await expect(visitante.getByText("Valid until")).toBeVisible();
+  await expect(visitante.locator("video")).toHaveCount(0);
+  await semViolacoes(visitante);
+  await visitante.getByRole("button", { name: "Confirm and view" }).click();
+  await expect(visitante.locator("video")).toBeVisible();
+  await visitante.close();
+
+  await expect(nav).not.toContainText(/credits/i);
+  await page.locator(".trilho .avatar").click();
+  await expect(page.locator("#conta-menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#conta-menu")).toBeHidden();
+  await page.locator(".trilho .avatar").click();
+  await page.mouse.click(700, 20);
+  await expect(page.locator("#conta-menu")).toBeHidden();
+  await page.locator(".trilho .avatar").click();
+  await page.getByRole("link", { name: "Credits & Billing" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Credits & Billing" }),
+  ).toBeVisible();
+  await page
+    .locator(".pacotes li")
+    .nth(1)
+    .getByRole("button", { name: "Buy credits" })
+    .click();
+  await page.getByRole("switch", { name: "Pay half now" }).click();
+  await expect(modal.getByText("Remaining in 7 days")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm purchase" }).click();
+  await expect(
+    modal.getByRole("heading", { name: /Receipt KD-/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Pay remaining" }).click();
+  await expect(page.locator("td.pago")).toBeVisible();
+  await semViolacoes(page);
+
+  await page.goto("/#/biblioteca");
+  await page.getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await page.getByRole("button", { name: "Delete now" }).click();
+  await expect(page.getByText("Video deleted.")).toBeVisible();
+  await expect(page.getByText("No scenes here")).toBeVisible();
 });
 
-test("créditos: checkout parcial e recibo", async ({ page }) => {
-  await page.goto("/#/entrar");
-  await page.getByRole("button", { name: "Entrar", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "Criar vídeo" }),
-  ).toBeVisible();
-  await page.evaluate(() => {
-    location.hash = "#/creditos";
+for (const largura of [1440, 390]) {
+  test(`sem overflow horizontal em ${largura}px`, async ({ page }) => {
+    await page.setViewportSize({ width: largura, height: 844 });
+    await page.goto("/");
+    await semOverflow(page);
+    await cadastrar(page);
+    for (const rota of ["criar", "fila", "biblioteca", "creditos"]) {
+      await page.goto(`/#/${rota}`);
+      await expect(page.locator(".cabecalho h1")).toBeVisible();
+      await semOverflow(page);
+    }
   });
-  await expect(page.getByRole("heading", { name: "Créditos" })).toBeVisible();
-  await page.getByRole("button", { name: "Comprar créditos" }).nth(1).click();
-  await expect(page.getByText("CHECKOUT DEMO")).toBeVisible();
-  await page.getByRole("switch", { name: "Pagar metade agora" }).click();
-  await expect(
-    page.getByText("Restante em 7 dias", { exact: true }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Confirmar (demo)" }).click();
-  await expect(page.getByText(/RECIBO KD-/)).toBeVisible();
-});
+}
 
 test("PWA instalável: manifest e service worker", async ({ page }) => {
   await page.goto("/");

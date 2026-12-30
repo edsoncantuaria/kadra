@@ -1,0 +1,54 @@
+@media (max-width: 860px) {
+  .studio {
+    display: block;
+  }
+  .trilho {
+    display: none;
+  }
+  .topo-movel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .conteudo {
+    padding: 16px 16px 96px;
+  }
+  .barra {
+    position: fixed;
+    z-index: 40;
+    inset: auto 0 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .barra a[aria-current] {
+    color: var(--accent);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  #conta-menu {
+    inset: 58px 12px auto auto;
+  }
+  .criar,
+  .parametros {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .job {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .job img {
+    width: 56px;
+  }
+  .job-acoes {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .pacotes li {
+    grid-template-columns: 1fr auto;
+  }
+}

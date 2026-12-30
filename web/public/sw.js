@@ -1,4 +1,4 @@
-const CACHE = "kadra-v1";
+const CACHE = "kadra-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET") return;
 
-  if (url.pathname.startsWith("/api/jobs") && !url.pathname.includes("/arquivo/")) {
+  if (url.pathname === "/api/jobs") {
     event.respondWith(
       fetch(event.request)
         .then((res) => {

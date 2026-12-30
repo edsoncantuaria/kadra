@@ -47,6 +47,7 @@ import {
   gerarVideoSeed,
   renderizarSimulado,
 } from "./simulator.js";
+import { registrarCompartilhamento } from "./share.js";
 
 export interface AppDeps {
   cfg: Config;
@@ -124,7 +125,7 @@ export function criarApp(deps: AppDeps) {
     mkdirSync(dir, { recursive: true });
     const destino = join(dir, "resultado.mp4");
     const res = await fetchFn(videoUrl);
-    if (!res.ok) throw new Error("Falha ao baixar o resultado do provedor.");
+    if (!res.ok) throw new Error("download_failed");
     writeFileSync(destino, Buffer.from(await res.arrayBuffer()));
     atualizarJob(job.id, {
       status: "pronto",
@@ -141,7 +142,6 @@ export function criarApp(deps: AppDeps) {
     const base = cfg.publicUrl;
     const imageUrl = `${base}/api/publico/arquivo/${job.share_token}/foto`;
     const webhookUrl = base ? `${base}/api/webhooks/fal` : undefined;
-    let ultimoErro: Error | null = null;
     for (let tentativa = 1; tentativa <= 3; tentativa++) {
       try {
         const { requestId } = await fal.submit(modelo, {
@@ -162,16 +162,13 @@ export function criarApp(deps: AppDeps) {
         });
         return;
       } catch (err) {
-        ultimoErro = err as Error;
+        console.error(`fal submit ${job.id}:`, (err as Error).message);
         atualizarJob(job.id, { tentativas: tentativa });
         if (tentativa < 3)
           await new Promise((r) => setTimeout(r, tentativa * 800));
       }
     }
-    falharJob(
-      jobPorId(job.id) ?? job,
-      ultimoErro?.message ?? "Falha no envio.",
-    );
+    falharJob(jobPorId(job.id) ?? job, "submit_failed");
   }
 
   const renderizando = new Set<string>();
@@ -220,10 +217,7 @@ export function criarApp(deps: AppDeps) {
         });
       }
     } catch {
-      falharJob(
-        jobPorId(job.id) ?? job,
-        "Simulador não conseguiu montar o vídeo. Créditos estornados.",
-      );
+      falharJob(jobPorId(job.id) ?? job, "render_failed");
     } finally {
       renderizando.delete(job.id);
     }
@@ -248,7 +242,8 @@ export function criarApp(deps: AppDeps) {
     } catch (err) {
       const idade = Date.now() - new Date(job.criado_em).getTime();
       if (idade > 30 * 60 * 1000) {
-        falharJob(job, `Tempo esgotado no provedor. ${(err as Error).message}`);
+        console.error(`fal status ${job.id}:`, (err as Error).message);
+        falharJob(job, "provider_timeout");
       }
     }
   }
@@ -334,7 +329,6 @@ export function criarApp(deps: AppDeps) {
       temFoto: Boolean(job.foto_path),
       temMovimento: Boolean(job.movimento_path),
       temResultado: Boolean(job.resultado_path),
-      shareToken: job.share_token,
       criadoEm: job.criado_em,
       expiraEm: job.expira_em,
     };
@@ -352,7 +346,6 @@ export function criarApp(deps: AppDeps) {
 
   app.get("/api/config", (c) =>
     c.json({
-      modoTeste: modoTeste(cfg),
       retencaoDias: cfg.retentionDays,
       limiteDiario: cfg.dailyLimit,
       modelos: MODELOS.map((m) => ({
@@ -376,16 +369,12 @@ export function criarApp(deps: AppDeps) {
     const parsed = cadastroSchema.safeParse(
       await c.req.json().catch(() => null),
     );
-    if (!parsed.success)
-      return c.json(
-        { erro: "Nome, e-mail válido e senha com 8+ caracteres." },
-        400,
-      );
+    if (!parsed.success) return c.json({ erro: "invalid_signup" }, 400);
     const { nome, email, senha } = parsed.data;
     const existe = db
       .prepare("SELECT id FROM users WHERE email = ?")
       .get(email.toLowerCase());
-    if (existe) return c.json({ erro: "E-mail já cadastrado." }, 409);
+    if (existe) return c.json({ erro: "email_taken" }, 409);
     const id = novoId("usr");
     db.prepare(
       "INSERT INTO users (id, nome, email, senha_hash, creditos, criado_em) VALUES (?, ?, ?, ?, 0, ?)",
@@ -408,7 +397,7 @@ export function criarApp(deps: AppDeps) {
       .get(String(body.email ?? "").toLowerCase()) as unknown as
       User | undefined;
     if (!user || !conferirSenha(String(body.senha ?? ""), user.senha_hash)) {
-      return c.json({ erro: "E-mail ou senha incorretos." }, 401);
+      return c.json({ erro: "bad_credentials" }, 401);
     }
     abrirSessao(c, user.id);
     return c.json({ usuario: usuarioPublico(user) });
@@ -426,13 +415,13 @@ export function criarApp(deps: AppDeps) {
 
   app.get("/api/auth/eu", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     return c.json({ usuario: usuarioPublico(user) });
   });
 
   app.get("/api/jobs", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const jobs = db
       .prepare(
         "SELECT * FROM jobs WHERE user_id = ? ORDER BY criado_em DESC LIMIT 100",
@@ -443,7 +432,7 @@ export function criarApp(deps: AppDeps) {
 
   app.get("/api/jobs/stream", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const stream = new ReadableStream({
       start(controller) {
         const enc = new TextEncoder();
@@ -478,9 +467,9 @@ export function criarApp(deps: AppDeps) {
 
   app.post("/api/jobs", async (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const form = await c.req.formData().catch(() => null);
-    if (!form) return c.json({ erro: "Envio inválido." }, 400);
+    if (!form) return c.json({ erro: "invalid_upload" }, 400);
     const prompt = String(form.get("prompt") ?? "").trim();
     const modeloId = String(form.get("modelo") ?? MODELOS[0].id);
     const formato = String(form.get("formato") ?? "9:16");
@@ -491,40 +480,34 @@ export function criarApp(deps: AppDeps) {
     const duracaoDeclarada = Number(form.get("movimentoDuracao") ?? 0);
 
     if (prompt.length < 3 || prompt.length > 500)
-      return c.json({ erro: "Descreva a cena em 3 a 500 caracteres." }, 400);
+      return c.json({ erro: "prompt_length" }, 400);
     if (!MODELOS.some((m) => m.id === modeloId))
-      return c.json({ erro: "Modelo inválido." }, 400);
+      return c.json({ erro: "invalid_model" }, 400);
     if (!(FORMATOS as readonly string[]).includes(formato))
-      return c.json({ erro: "Formato inválido." }, 400);
+      return c.json({ erro: "invalid_format" }, 400);
     if (![5, 10].includes(duracao))
-      return c.json({ erro: "Duração de 5 ou 10 segundos." }, 400);
+      return c.json({ erro: "invalid_duration" }, 400);
     if (!(MOVIMENTOS as readonly string[]).includes(movimento))
-      return c.json({ erro: "Movimento de câmera inválido." }, 400);
-    if (!(foto instanceof File))
-      return c.json({ erro: "Foto obrigatória." }, 400);
+      return c.json({ erro: "invalid_camera" }, 400);
+    if (!(foto instanceof File)) return c.json({ erro: "photo_required" }, 400);
     if (foto.size > LIMITE_FOTO_BYTES)
-      return c.json({ erro: "Foto até 10 MB." }, 400);
+      return c.json({ erro: "photo_too_big" }, 400);
     const fotoBytes = new Uint8Array(await foto.arrayBuffer());
     const extFoto = tipoFoto(fotoBytes);
-    if (!extFoto) return c.json({ erro: "Foto em JPG, PNG ou WebP." }, 400);
+    if (!extFoto) return c.json({ erro: "photo_type" }, 400);
 
     let videoBytes: Uint8Array | null = null;
     let extVideo: string | null = null;
     if (videoRef instanceof File && videoRef.size > 0) {
       if (videoRef.size > LIMITE_VIDEO_BYTES)
-        return c.json({ erro: "Vídeo de referência até 30 MB." }, 400);
+        return c.json({ erro: "video_too_big" }, 400);
       videoBytes = new Uint8Array(await videoRef.arrayBuffer());
       extVideo = tipoVideo(videoBytes);
-      if (!extVideo) return c.json({ erro: "Vídeo em MP4, WebM ou MOV." }, 400);
+      if (!extVideo) return c.json({ erro: "video_type" }, 400);
       const duracaoReal = extVideo === "webm" ? null : duracaoMp4(videoBytes);
       const duracaoVideo = duracaoReal ?? duracaoDeclarada;
       if (!duracaoVideo || duracaoVideo > LIMITE_VIDEO_SEGUNDOS + 0.5)
-        return c.json(
-          {
-            erro: `Vídeo de referência até ${LIMITE_VIDEO_SEGUNDOS} segundos.`,
-          },
-          400,
-        );
+        return c.json({ erro: "video_too_long" }, 400);
     }
 
     const hoje = new Date().toISOString().slice(0, 10);
@@ -533,18 +516,11 @@ export function criarApp(deps: AppDeps) {
         "SELECT COUNT(*) AS n FROM jobs WHERE user_id = ? AND substr(criado_em, 1, 10) = ? AND status != 'cancelado'",
       )
       .get(user.id, hoje) as { n: number };
-    if (doDia.n >= cfg.dailyLimit)
-      return c.json(
-        { erro: `Limite de ${cfg.dailyLimit} gerações por dia atingido.` },
-        429,
-      );
+    if (doDia.n >= cfg.dailyLimit) return c.json({ erro: "daily_limit" }, 429);
 
     const custo = custoCreditos(modeloId, duracao);
     if (user.creditos < custo)
-      return c.json(
-        { erro: `Saldo insuficiente: esta geração custa ${custo} créditos.` },
-        402,
-      );
+      return c.json({ erro: "insufficient_credits" }, 402);
 
     const id = novoId("job");
     const dir = join(cfg.dataDir, "arquivos", id);
@@ -591,15 +567,12 @@ export function criarApp(deps: AppDeps) {
 
   app.post("/api/jobs/:id/cancelar", async (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const job = jobPorId(c.req.param("id"));
     if (!job || job.user_id !== user.id)
-      return c.json({ erro: "Geração não encontrada." }, 404);
+      return c.json({ erro: "job_not_found" }, 404);
     if (!["na_fila", "processando"].includes(job.status))
-      return c.json(
-        { erro: "Só dá para cancelar na fila ou processando." },
-        409,
-      );
+      return c.json({ erro: "not_cancellable" }, 409);
     if (job.provedor === "fal" && fal && job.request_id) {
       const modelo = MODELOS.find((m) => m.id === job.modelo) ?? MODELOS[0];
       await fal.cancel(modelo, job.request_id);
@@ -614,17 +587,14 @@ export function criarApp(deps: AppDeps) {
 
   app.post("/api/jobs/:id/repetir", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const job = jobPorId(c.req.param("id"));
     if (!job || job.user_id !== user.id)
-      return c.json({ erro: "Geração não encontrada." }, 404);
+      return c.json({ erro: "job_not_found" }, 404);
     if (!job.foto_path || !existsSync(job.foto_path))
-      return c.json({ erro: "Foto original já expirou." }, 410);
+      return c.json({ erro: "source_expired" }, 410);
     if (user.creditos < job.custo)
-      return c.json(
-        { erro: `Saldo insuficiente: custa ${job.custo} créditos.` },
-        402,
-      );
+      return c.json({ erro: "insufficient_credits" }, 402);
     const id = novoId("job");
     const dir = join(cfg.dataDir, "arquivos", id);
     mkdirSync(dir, { recursive: true });
@@ -669,14 +639,15 @@ export function criarApp(deps: AppDeps) {
 
   app.delete("/api/jobs/:id", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const job = jobPorId(c.req.param("id"));
     if (!job || job.user_id !== user.id)
-      return c.json({ erro: "Geração não encontrada." }, 404);
+      return c.json({ erro: "job_not_found" }, 404);
     rmSync(join(cfg.dataDir, "arquivos", job.id), {
       recursive: true,
       force: true,
     });
+    db.prepare("DELETE FROM shares WHERE job_id = ?").run(job.id);
     db.prepare("DELETE FROM jobs WHERE id = ?").run(job.id);
     return c.json({ ok: true });
   });
@@ -692,7 +663,7 @@ export function criarApp(deps: AppDeps) {
 
   function servirArquivo(c: Context, path: string | null, baixar = false) {
     if (!path || !existsSync(path))
-      return c.json({ erro: "Arquivo não encontrado ou expirado." }, 404);
+      return c.json({ erro: "file_not_found" }, 404);
     const bytes = readFileSync(path);
     const nome = path.split("/").pop() ?? "arquivo";
     return new Response(bytes, {
@@ -707,10 +678,10 @@ export function criarApp(deps: AppDeps) {
 
   app.get("/api/jobs/:id/arquivo/:kind", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const job = jobPorId(c.req.param("id"));
     if (!job || job.user_id !== user.id)
-      return c.json({ erro: "Geração não encontrada." }, 404);
+      return c.json({ erro: "job_not_found" }, 404);
     const kind = c.req.param("kind");
     const path =
       kind === "foto"
@@ -725,15 +696,7 @@ export function criarApp(deps: AppDeps) {
     return servirArquivo(c, path, c.req.query("baixar") === "1");
   });
 
-  app.get("/api/publico/video/:token", (c) => {
-    const job = db
-      .prepare("SELECT * FROM jobs WHERE share_token = ?")
-      .get(c.req.param("token")) as unknown as Job | undefined;
-    if (!job || job.status === "expirado")
-      return c.json({ erro: "Link expirado ou inválido." }, 404);
-    return c.json({ job: { ...jobPublico(job), shareToken: job.share_token } });
-  });
-
+  // Entrada do provedor de vídeo: só os arquivos de origem, nunca o resultado.
   app.get("/api/publico/arquivo/:token/:kind", (c) => {
     const job = db
       .prepare("SELECT * FROM jobs WHERE share_token = ?")
@@ -744,15 +707,13 @@ export function criarApp(deps: AppDeps) {
     const path =
       kind === "foto"
         ? job.foto_path
-        : kind === "poster"
-          ? (job.poster_path ?? job.foto_path)
-          : kind === "movimento"
-            ? job.movimento_path
-            : kind === "resultado"
-              ? job.resultado_path
-              : null;
-    return servirArquivo(c, path, c.req.query("baixar") === "1");
+        : kind === "movimento"
+          ? job.movimento_path
+          : null;
+    return servirArquivo(c, path);
   });
+
+  registrarCompartilhamento({ app, db, usuarioDaSessao, servirArquivo });
 
   app.post("/api/webhooks/fal", async (c) => {
     const corpo = new Uint8Array(await c.req.arrayBuffer());
@@ -769,7 +730,7 @@ export function criarApp(deps: AppDeps) {
       corpo,
       chaves,
     );
-    if (!valido) return c.json({ erro: "Assinatura inválida." }, 401);
+    if (!valido) return c.json({ erro: "invalid_signature" }, 401);
     const payload = JSON.parse(new TextDecoder().decode(corpo)) as {
       request_id: string;
       status: string;
@@ -786,7 +747,8 @@ export function criarApp(deps: AppDeps) {
     if (payload.status === "OK" && payload.payload?.video?.url) {
       await concluirComVideo(job, payload.payload.video.url);
     } else {
-      falharJob(job, payload.error ?? "Provedor devolveu erro.");
+      console.error(`fal webhook ${job.id}:`, payload.error);
+      falharJob(job, "provider_error");
     }
     return c.json({ ok: true });
   });
@@ -800,13 +762,13 @@ export function criarApp(deps: AppDeps) {
 
   app.post("/api/creditos/checkout", async (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const parsed = checkoutSchema.safeParse(
       await c.req.json().catch(() => null),
     );
-    if (!parsed.success) return c.json({ erro: "Checkout inválido." }, 400);
+    if (!parsed.success) return c.json({ erro: "invalid_checkout" }, 400);
     const plano = PLANOS.find((p) => p.id === parsed.data.plano);
-    if (!plano) return c.json({ erro: "Plano inválido." }, 400);
+    if (!plano) return c.json({ erro: "invalid_pack" }, 400);
     const erro = validarPagamento(plano, parsed.data);
     if (erro) return c.json({ erro }, 400);
     const valores = valoresPagamento(plano, parsed.data);
@@ -850,14 +812,13 @@ export function criarApp(deps: AppDeps) {
 
   app.post("/api/creditos/pedidos/:id/quitar", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const order = db
       .prepare("SELECT * FROM orders WHERE id = ?")
       .get(c.req.param("id")) as unknown as Order | undefined;
     if (!order || order.user_id !== user.id)
-      return c.json({ erro: "Pedido não encontrado." }, 404);
-    if (order.status !== "parcial")
-      return c.json({ erro: "Pedido sem restante em aberto." }, 409);
+      return c.json({ erro: "order_not_found" }, 404);
+    if (order.status !== "parcial") return c.json({ erro: "nothing_due" }, 409);
     db.prepare(
       "UPDATE orders SET pago_centavos = total_centavos, status = 'pago', vence_em = NULL WHERE id = ?",
     ).run(order.id);
@@ -888,7 +849,7 @@ export function criarApp(deps: AppDeps) {
 
   app.get("/api/creditos", (c) => {
     const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "Sessão expirada." }, 401);
+    if (!user) return c.json({ erro: "session_expired" }, 401);
     const pedidos = db
       .prepare(
         "SELECT * FROM orders WHERE user_id = ? ORDER BY criado_em DESC LIMIT 50",
@@ -908,36 +869,42 @@ export function criarApp(deps: AppDeps) {
 
   async function seedDemo() {
     const existe = db
-      .prepare("SELECT id FROM users WHERE email = 'demo@kadra.app'")
+      .prepare("SELECT id FROM users WHERE email = 'studio@kadra.app'")
       .get();
     if (existe) return;
     const id = novoId("usr");
     db.prepare(
       "INSERT INTO users (id, nome, email, senha_hash, creditos, criado_em) VALUES (?, ?, ?, ?, 0, ?)",
-    ).run(id, "Conta demo", "demo@kadra.app", hashSenha("kadra1234"), agora());
+    ).run(
+      id,
+      "Kadra Studio",
+      "studio@kadra.app",
+      hashSenha("kadra1234"),
+      agora(),
+    );
     moverCreditos(id, 24, "boas-vindas");
     const exemplos = [
       {
-        prompt: "Retrato ganha respiro, luz da janela varre o rosto",
+        prompt: "Portrait breathes while window light sweeps across the face",
         corA: "0x1D3557",
         corB: "0xE63946",
-        rotulo: "RETRATO",
+        rotulo: "PORTRAIT",
         modelo: "kling-2.6-pro",
         movimento: "aproximar",
       },
       {
-        prompt: "Tênis gira sobre fundo limpo, sombra macia",
+        prompt: "Sneaker turns on a clean backdrop with a soft shadow",
         corA: "0x0B3D2E",
         corB: "0xF4D35E",
-        rotulo: "PRODUTO",
+        rotulo: "PRODUCT",
         modelo: "minimax-hailuo",
         movimento: "orbitar",
       },
       {
-        prompt: "Rua ao entardecer, câmera desliza entre letreiros",
+        prompt: "Street at dusk, camera glides between neon signs",
         corA: "0x2B2D42",
         corB: "0xEF8354",
-        rotulo: "CIDADE",
+        rotulo: "CITY",
         modelo: "luma-ray2",
         movimento: "panoramica",
       },

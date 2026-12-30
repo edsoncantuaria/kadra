@@ -3,13 +3,13 @@
 Queue-based AI video PWA: a photo (plus an optional motion-reference clip up
 to 15s) goes into a queue and comes back as a 9:16 scene ready to download
 and share. Live status, library, credits and automatic file deletion after
-7 days.
+24 hours.
 
 ![Kadra landing](capturas/landing-1440.png)
 
-Without an API key it runs in an honest test mode: a local simulator renders
-a real MP4 from the uploaded photo with ffmpeg, stamped SIMULADOR, and no
-paid provider is ever called. Demo account: `demo@kadra.app` / `kadra1234`.
+Without an API key a local simulator renders a real MP4 from the uploaded photo
+with ffmpeg, and no paid provider is ever called. The first boot seeds a local
+account, `studio@kadra.app` / `kadra1234` (`KADRA_SEED=0` disables it).
 
 To use the real provider, set `FAL_KEY` and `PUBLIC_URL` in a server-side
 `.env` (outside git) and restart. Jobs are submitted to the fal.ai queue

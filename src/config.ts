@@ -21,7 +21,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     falKey: env.FAL_KEY ?? "",
     falModelPadrao: env.FAL_MODEL ?? "",
     publicUrl: (env.PUBLIC_URL ?? "").replace(/\/$/, ""),
-    retentionDays: Number(env.KADRA_RETENTION_DAYS ?? 7),
+    retentionDays: Number(env.KADRA_RETENTION_DAYS ?? 1),
     dailyLimit: Number(env.KADRA_DAILY_LIMIT ?? 20),
     simMs: Number(env.KADRA_SIM_MS ?? 9000),
     pollMs: Number(env.KADRA_POLL_MS ?? 4000),

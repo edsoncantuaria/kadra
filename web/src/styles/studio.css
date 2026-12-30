@@ -1,0 +1,204 @@
+.criar {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+  align-items: start;
+}
+.bloco {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--raio);
+  background: var(--surface);
+}
+.bloco h2 {
+  font-size: 18px;
+}
+.drop {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 150px;
+  overflow: hidden;
+  border: 1px dashed #475063;
+  border-radius: var(--raio);
+  background: var(--recess);
+}
+.drop.arrastando,
+.drop:hover {
+  border-color: var(--accent);
+}
+.drop .vazio {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 16px;
+}
+.drop small {
+  color: var(--ink2);
+}
+.drop img,
+.drop video {
+  width: 100%;
+  height: 200px;
+  object-fit: contain;
+}
+.trocar {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 10px;
+  border-radius: 3px;
+  background: var(--bg);
+  font-size: 13px;
+  font-weight: 700;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 13px;
+  text-align: left;
+}
+.chip:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.parametros {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.combo {
+  position: relative;
+}
+.combo > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--raio);
+  background: var(--recess);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: left;
+}
+.combo-lista {
+  position: absolute;
+  z-index: 30;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--raio);
+  background: var(--recess);
+}
+.combo-lista button {
+  display: grid;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+}
+.combo-lista button:hover,
+.combo-lista button[aria-selected="true"] {
+  background: var(--accent-soft);
+}
+.combo-lista small {
+  color: var(--ink2);
+}
+.enviar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.jobs {
+  display: grid;
+  margin-top: 16px;
+}
+.job {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.job img {
+  width: 64px;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+  border-radius: 3px;
+}
+.job h2,
+.cena h2 {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.job .mono,
+.cena .mono {
+  color: var(--ink2);
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.status i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink2);
+}
+.status.processando i {
+  background: var(--accent);
+}
+.status.pronto i {
+  background: var(--ok);
+}
+.status.erro i {
+  background: var(--erro);
+}
+.progresso {
+  height: 3px;
+  margin-top: 10px;
+  overflow: hidden;
+  background: var(--recess);
+}
+.progresso i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 0.3s ease;
+}
+.job-acoes {
+  display: grid;
+  gap: 6px;
+}

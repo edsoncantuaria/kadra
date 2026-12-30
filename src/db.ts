@@ -84,6 +84,9 @@ export function abrirDb(dataDir: string): DatabaseSync {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL,
       motivo TEXT NOT NULL, ref TEXT, criado_em TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS shares (
+      token_hash TEXT PRIMARY KEY, job_id TEXT NOT NULL, expira_em TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS orders (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
       plano TEXT NOT NULL, creditos INTEGER NOT NULL,

@@ -41,16 +41,12 @@ export interface RenderInput {
 }
 
 /**
- * Simulador honesto: monta um MP4 real a partir da foto enviada (movimento de
- * câmera) ou do vídeo de referência, com selo SIMULADOR queimado no quadro.
- * Não chama nenhum provedor pago.
+ * Simulador local (sem FAL_KEY): monta um MP4 real a partir da foto enviada
+ * (movimento de câmera) ou do vídeo de referência. Não chama provedor pago.
  */
 export async function renderizarSimulado(input: RenderInput): Promise<void> {
   const { w, h } = dimensoes(input.formato);
   const frames = input.duracao * 24;
-  const selo =
-    "drawbox=x=0:y=ih-54:w=iw:h=54:color=black@0.55:t=fill," +
-    "drawtext=text='SIMULADOR - MODO TESTE':fontcolor=white:fontsize=26:x=24:y=h-40";
   const args: string[] = ["-y"];
   if (input.movimentoPath) {
     args.push(
@@ -59,7 +55,7 @@ export async function renderizarSimulado(input: RenderInput): Promise<void> {
       "-i",
       input.movimentoPath,
       "-vf",
-      `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=24,${selo}`,
+      `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},fps=24`,
       "-t",
       String(input.duracao),
       "-an",
@@ -69,7 +65,7 @@ export async function renderizarSimulado(input: RenderInput): Promise<void> {
       "-i",
       input.fotoPath,
       "-vf",
-      `${filtroZoom(input.movimento, frames, w, h)},${selo}`,
+      filtroZoom(input.movimento, frames, w, h),
       "-frames:v",
       String(frames),
       "-an",
@@ -139,9 +135,7 @@ export async function gerarVideoSeed(
       "-i",
       poster,
       "-vf",
-      `scale=1440:2560,zoompan=z='min(1+0.15*on/${duracao * 24},1.15)':d=${duracao * 24}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=720x1280:fps=24,` +
-        "drawbox=x=0:y=ih-54:w=iw:h=54:color=black@0.55:t=fill," +
-        "drawtext=text='SIMULADOR - MODO TESTE':fontcolor=white:fontsize=26:x=24:y=h-40",
+      `scale=1440:2560,zoompan=z='min(1+0.15*on/${duracao * 24},1.15)':d=${duracao * 24}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=720x1280:fps=24`,
       "-frames:v",
       String(duracao * 24),
       "-an",

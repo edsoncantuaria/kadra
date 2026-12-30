@@ -5,7 +5,7 @@
 PWA de geração de vídeo em fila: uma foto (e, se quiser, um vídeo curto de
 movimento de até 15s) entra na fila e volta como cena 9:16 pronta para baixar
 e compartilhar. Status ao vivo, biblioteca, créditos e auto-exclusão dos
-arquivos após 7 dias.
+arquivos após 24 horas.
 
 ![Landing da Kadra em 1440px](capturas/landing-1440.png)
 
@@ -13,16 +13,15 @@ arquivos após 7 dias.
 |---|---|---|
 | ![Tela de criar](capturas/criar-1440.png) | ![Biblioteca](capturas/biblioteca-1440.png) | ![Landing no celular](capturas/landing-390.png) |
 
-## Modo teste (padrão, sem custo)
+## Rodando sem chave (padrão, sem custo)
 
-Sem chave configurada, nenhum provedor pago é chamado. Um simulador local
-monta um MP4 real a partir da foto enviada (movimento de câmera via ffmpeg),
-com selo **SIMULADOR** queimado no quadro e rótulo de modo teste em toda a
-interface. O fluxo inteiro funciona: criar → fila → processando → pronto →
-biblioteca → baixar/compartilhar, com créditos, cancelamento e estorno.
+Sem `FAL_KEY`, nenhum provedor pago é chamado: um simulador local monta um MP4
+real a partir da foto enviada (movimento de câmera via ffmpeg). O fluxo inteiro
+funciona: criar → fila → renderizando → pronto → biblioteca →
+baixar/compartilhar, com créditos, cancelamento e estorno.
 
-Conta demo (criada no primeiro boot): `demo@kadra.app` / `kadra1234`, com
-24 créditos e três cenas de exemplo na biblioteca.
+O primeiro boot cria uma conta local, `studio@kadra.app` / `kadra1234`, com 24
+créditos e três cenas de exemplo. Em servidor público, use `KADRA_SEED=0`.
 
 ## Ligando o provedor real (fal.ai)
 
@@ -58,7 +57,7 @@ sequenceDiagram
     Fal->>Kadra: webhook assinado (Ed25519 via JWKS)
     Kadra->>Kadra: baixa o MP4, marca Pronto
     Kadra-->>App: Pronto (SSE) → biblioteca, download, link
-    Note over Kadra: sem webhook, polling de reserva consulta o status;<br/>erro/cancelamento estorna créditos;<br/>arquivos somem após 7 dias
+    Note over Kadra: sem webhook, polling de reserva consulta o status;<br/>erro/cancelamento estorna créditos;<br/>arquivos somem após 24h
 ```
 
 - **Webhook verificado**: assinatura Ed25519 sobre
@@ -69,20 +68,25 @@ sequenceDiagram
   webhook não chegar, o resultado é buscado do mesmo jeito.
 - **Retentativa**: envio ao provedor tenta 3 vezes; erro final estorna os
   créditos e mostra o motivo.
-- **Auto-exclusão**: `expira_em` por job (padrão 7 dias); o worker apaga foto,
+- **Auto-exclusão**: `expira_em` por job (padrão 1 dia); o worker apaga foto,
   referência e resultado e marca a geração como expirada.
 - **Limite de custo**: créditos por geração (5s a partir de 4), limite diário
   configurável e saldo debitado antes do envio.
 
-## Créditos e pagamento (demo)
+## Créditos e cobrança
 
-Planos Avulso (10 créditos), Criador (60/mês) e Estúdio (200/mês), valores de
-demonstração rotulados. Checkout completo: Pix, boleto ou cartão em 1–12x
-(parcela mínima de R$ 5), opção de pagar metade agora e o restante em 7 dias
-com créditos liberados já, botão para quitar o restante, recibo imprimível e
-extrato de créditos. Nenhuma cobrança real é feita nesta versão.
+Acessado pelo menu da conta. Pacotes avulsos de 10, 60 e 200 créditos: Pix,
+boleto ou cartão em 1–12x (parcela mínima de R$ 5), metade agora e o restante
+em 7 dias, histórico e recibo imprimível. Não há gateway de pagamento ligado: o
+pedido é registrado e **nenhum valor é cobrado**.
 
-![Créditos e pagamento demo](capturas/creditos-1440.png)
+![Créditos e cobrança](capturas/creditos-1440.png)
+
+## Links de compartilhamento
+
+Um vídeo pronto ganha link público válido por no máximo 24 horas. Só o hash do
+token é guardado; a página mostra emissor, código do clipe e validade, e pede
+confirmação antes de exibir o vídeo.
 
 ## PWA offline-first
 
@@ -129,14 +133,14 @@ capturas/   prints 1440/390
 | Variável | Padrão | Uso |
 |---|---|---|
 | `PORT` | `4317` | porta do servidor |
-| `FAL_KEY` | vazio | chave do fal.ai; vazia = modo teste |
+| `FAL_KEY` | vazio | chave do fal.ai; vazia = simulador local |
 | `PUBLIC_URL` | vazio | URL HTTPS pública (webhook + foto para o provedor) |
 | `KADRA_DATA_DIR` | `data` | SQLite e arquivos de geração |
-| `KADRA_RETENTION_DAYS` | `7` | dias até a auto-exclusão |
+| `KADRA_RETENTION_DAYS` | `1` | dias até a auto-exclusão |
 | `KADRA_DAILY_LIMIT` | `20` | gerações por usuário/dia |
-| `KADRA_SIM_MS` | `9000` | duração do simulador em modo teste (ms) |
+| `KADRA_SIM_MS` | `9000` | duração do simulador local (ms) |
 | `KADRA_POLL_MS` | `4000` | intervalo do polling de reserva (ms) |
-| `KADRA_SEED` | `1` | `0` desliga a conta demo e as cenas de exemplo no boot |
+| `KADRA_SEED` | `1` | `0` desliga a conta semeada e as cenas de exemplo no boot |
 | `SESSION_SECRET` | dev | troque em produção |
 
 Identidade e decisões de design: [docs/identidade.md](docs/identidade.md).

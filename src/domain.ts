@@ -1,6 +1,3 @@
-export type JobStatus =
-  "na_fila" | "processando" | "pronto" | "erro" | "cancelado" | "expirado";
-
 export interface Modelo {
   id: string;
   nome: string;
@@ -61,8 +58,6 @@ export interface Plano {
   nome: string;
   creditos: number;
   precoCentavos: number;
-  periodo: string;
-  destaque: boolean;
 }
 
 export const PLANOS: Plano[] = [
@@ -71,24 +66,18 @@ export const PLANOS: Plano[] = [
     nome: "Avulso",
     creditos: 10,
     precoCentavos: 1990,
-    periodo: "pacote único",
-    destaque: false,
   },
   {
     id: "criador",
     nome: "Criador",
     creditos: 60,
     precoCentavos: 7990,
-    periodo: "por mês",
-    destaque: true,
   },
   {
     id: "estudio",
     nome: "Estúdio",
     creditos: 200,
     precoCentavos: 21990,
-    periodo: "por mês",
-    destaque: false,
   },
 ];
 
@@ -104,11 +93,11 @@ export function validarPagamento(
   plano: Plano,
   op: OpcoesPagamento,
 ): string | null {
-  if (op.parcelas < 1 || op.parcelas > 12) return "Parcelas entre 1 e 12.";
+  if (op.parcelas < 1 || op.parcelas > 12) return "installments_range";
   if (op.metodo !== "cartao" && op.parcelas > 1)
-    return "Parcelamento só no cartão. Pix e boleto aceitam pagamento parcial.";
+    return "installments_card_only";
   if (op.parcelas > 1 && plano.precoCentavos / op.parcelas < 500)
-    return "Parcela mínima de R$ 5,00.";
+    return "min_installment";
   return null;
 }
 
@@ -118,13 +107,6 @@ export function valoresPagamento(plano: Plano, op: OpcoesPagamento) {
   const restante = total - agora;
   const parcela = Math.ceil(agora / op.parcelas);
   return { total, agora, restante, parcela, parcelas: op.parcelas };
-}
-
-export function formatarReais(centavos: number): string {
-  return (centavos / 100).toLocaleString("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  });
 }
 
 export const LIMITE_FOTO_BYTES = 10 * 1024 * 1024;
@@ -188,15 +170,4 @@ export function duracaoMp4(bytes: Uint8Array): number | null {
     }
   }
   return null;
-}
-
-export function rotuloStatus(status: JobStatus): string {
-  return {
-    na_fila: "Na fila",
-    processando: "Processando",
-    pronto: "Pronto",
-    erro: "Erro",
-    cancelado: "Cancelado",
-    expirado: "Expirado",
-  }[status];
 }

@@ -27,8 +27,7 @@ const distWeb = join(process.cwd(), "dist-web");
 
 app.get("*", (c) => {
   const path = c.req.path;
-  if (path.startsWith("/api/"))
-    return c.json({ erro: "Rota não encontrada." }, 404);
+  if (path.startsWith("/api/")) return c.json({ erro: "not_found" }, 404);
   const seguro = normalize(path).replace(/^(\.\.[/\\])+/, "");
   const arquivo = join(distWeb, seguro);
   if (existsSync(arquivo) && extname(arquivo)) {
@@ -47,7 +46,7 @@ app.get("*", (c) => {
       headers: { "Content-Type": MIME[".html"], "Cache-Control": "no-cache" },
     });
   }
-  return c.text("Kadra: rode npm run build para gerar o front.", 503);
+  return c.text("Kadra: run npm run build to generate the web app.", 503);
 });
 
 serve({ fetch: app.fetch, port: cfg.port }, (info) => {

@@ -55,7 +55,7 @@ describe("domínio", () => {
     const plano = PLANOS[1];
     expect(
       validarPagamento(plano, { metodo: "pix", parcelas: 3, parcial: false }),
-    ).toMatch(/cartão/);
+    ).toBe("installments_card_only");
     expect(
       validarPagamento(plano, {
         metodo: "cartao",
@@ -69,7 +69,7 @@ describe("domínio", () => {
         parcelas: 12,
         parcial: false,
       }),
-    ).toMatch(/mínima/);
+    ).toBe("min_installment");
     const v = valoresPagamento(plano, {
       metodo: "pix",
       parcelas: 1,
@@ -222,7 +222,7 @@ describe("API completa em modo teste", () => {
     const res = await criarJob();
     expect(res.status).toBe(201);
     const { job } = (await res.json()) as {
-      job: { id: string; custo: number; shareToken: string };
+      job: { id: string; custo: number };
     };
     expect(job.custo).toBe(4);
 
@@ -257,11 +257,66 @@ describe("API completa em modo teste", () => {
     expect(download.headers.get("content-disposition")).toContain("attachment");
     expect((await download.arrayBuffer()).byteLength).toBeGreaterThan(1000);
 
-    const publico = await ctx.app.request(
-      `/api/publico/video/${job.shareToken}`,
-    );
-    expect(publico.status).toBe(200);
+    await verificarLinkCompartilhado(job.id);
   });
+
+  async function verificarLinkCompartilhado(jobId: string) {
+    const semSessao = await ctx.app.request(`/api/jobs/${jobId}/share`, {
+      method: "POST",
+    });
+    expect(semSessao.status).toBe(401);
+
+    const criado = await ctx.app.request(`/api/jobs/${jobId}/share`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(criado.status).toBe(201);
+    const link = (await criado.json()) as {
+      token: string;
+      codigo: string;
+      emissor: string;
+      expiraEm: string;
+    };
+    expect(link.emissor).toBe("Kadra Studio");
+    expect(link.codigo).toMatch(/^[0-9A-F]{6}$/);
+    const validade = Date.parse(link.expiraEm) - Date.now();
+    expect(validade).toBeGreaterThan(23 * 3600000);
+    expect(validade).toBeLessThanOrEqual(24 * 3600000);
+    const linha = ctx.db.prepare("SELECT token_hash FROM shares").get() as {
+      token_hash: string;
+    };
+    expect(linha.token_hash).not.toBe(link.token);
+
+    const base = `/api/publico/share/${link.token}`;
+    const meta = await ctx.app.request(base);
+    expect(await meta.json()).toEqual({
+      codigo: link.codigo,
+      emissor: link.emissor,
+      expiraEm: link.expiraEm,
+    });
+    const confirmado = await ctx.app.request(`${base}/confirmar`, {
+      method: "POST",
+    });
+    expect(confirmado.status).toBe(200);
+    const video = await ctx.app.request(`${base}/video`);
+    expect(video.status).toBe(200);
+    expect(video.headers.get("cache-control")).toBe("no-store");
+
+    const origem = ctx.db
+      .prepare("SELECT share_token FROM jobs WHERE id = ?")
+      .get(jobId) as { share_token: string };
+    const vazamento = await ctx.app.request(
+      `/api/publico/arquivo/${origem.share_token}/resultado`,
+    );
+    expect(vazamento.status).toBe(404);
+
+    ctx.db
+      .prepare("UPDATE shares SET expira_em = ?")
+      .run(new Date(Date.now() - 1000).toISOString());
+    for (const caminho of [base, `${base}/video`]) {
+      expect((await ctx.app.request(caminho)).status).toBe(404);
+    }
+  }
 
   it("valida foto, prompt e saldo", async () => {
     const form = new FormData();
