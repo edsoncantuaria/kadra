@@ -18,6 +18,9 @@ export default defineConfig({
       KADRA_DATA_DIR: ".e2e-data",
       KADRA_SIM_MS: "2500",
       KADRA_SEED: "1",
+      STRIPE_SECRET_KEY: "",
+      STRIPE_WEBHOOK_SECRET: "",
+      SMTP_HOST: "",
     },
   },
 });

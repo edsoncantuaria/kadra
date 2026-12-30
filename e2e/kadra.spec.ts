@@ -81,6 +81,27 @@ test("login sem credenciais preenchidas e erro traduzido", async ({ page }) => {
   await semViolacoes(page);
 });
 
+test("esqueci a senha: pedido com resposta genérica e tela de nova senha", async ({
+  page,
+}) => {
+  await page.goto("/#/entrar");
+  await page.getByRole("link", { name: "Forgot password?" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Recover access" }),
+  ).toBeVisible();
+  await semViolacoes(page);
+  await page.getByLabel("Email").fill("nobody@example.com");
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("status")).toContainText("If an account exists");
+
+  await page.goto("/#/reset?token=invalid");
+  await page.getByLabel("New password").fill("senha1234");
+  await page.getByLabel("Confirm password").fill("senha1234");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect(page.getByRole("alert")).toContainText("invalid or expired");
+  await semViolacoes(page);
+});
+
 test("estúdio: criar, fila, biblioteca, link verificável, cobrança e exclusão", async ({
   page,
   browser,
@@ -155,20 +176,13 @@ test("estúdio: criar, fila, biblioteca, link verificável, cobrança e exclusã
   await expect(
     page.getByRole("heading", { name: "Credits & Billing" }),
   ).toBeVisible();
-  await page
-    .locator(".pacotes li")
-    .nth(1)
-    .getByRole("button", { name: "Buy credits" })
-    .click();
-  await page.getByRole("switch", { name: "Pay half now" }).click();
-  await expect(modal.getByText("Remaining in 7 days")).toBeVisible();
-  await page.getByRole("button", { name: "Confirm purchase" }).click();
+  // O servidor de teste sobe sem Stripe: compra indisponível.
   await expect(
-    modal.getByRole("heading", { name: /Receipt KD-/ }),
+    page.getByText("online payment is not configured"),
   ).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Pay remaining" }).click();
-  await expect(page.locator("td.pago")).toBeVisible();
+  const compras = page.getByRole("button", { name: "Buy credits" });
+  await expect(compras).toHaveCount(3);
+  for (const botao of await compras.all()) await expect(botao).toBeDisabled();
   await semViolacoes(page);
 
   await page.goto("/#/biblioteca");

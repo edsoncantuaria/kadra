@@ -24,6 +24,7 @@ import { telaCreditos } from "./views/billing";
 import { telaCriar } from "./views/create";
 import { convite, pararLanding, telaInicio } from "./views/landing";
 import { telaBiblioteca } from "./views/library";
+import { telaEsqueci, telaRedefinir } from "./views/password";
 import { telaFila } from "./views/queue";
 import { telaPublica } from "./views/share";
 
@@ -70,7 +71,8 @@ async function aoEntrar() {
 }
 
 function renderizar() {
-  const [pagina, parametro] = location.hash.replace(/^#\//, "").split("/");
+  const [caminho, consulta] = location.hash.replace(/^#\//, "").split("?");
+  const [pagina, parametro] = caminho.split("/");
   fecharModal();
   pararLanding();
   estado.aoAtualizar = () => {};
@@ -79,6 +81,9 @@ function renderizar() {
   if (pagina === "s" && parametro) return void telaPublica(parametro);
   if (pagina === "entrar" || pagina === "cadastro")
     return telaEntrar(pagina === "cadastro", aoEntrar);
+  if (pagina === "esqueci") return telaEsqueci();
+  if (pagina === "reset")
+    return telaRedefinir(new URLSearchParams(consulta).get("token") ?? "");
   if (ESTUDIO[pagina]) {
     if (!estado.usuario) return telaEntrar(false, aoEntrar);
     return void ESTUDIO[pagina]();

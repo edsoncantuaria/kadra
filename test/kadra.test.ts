@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { criarApp } from "../src/app.js";
 import type { Config } from "../src/config.js";
+import type { Email } from "../src/mail.js";
 import {
   custoCreditos,
   duracaoMp4,
@@ -33,6 +34,14 @@ function cfgTeste(dataDir: string, extra: Partial<Config> = {}): Config {
     pollMs: 200,
     seed: false,
     sessionSecret: "teste",
+    stripeSecretKey: "",
+    stripeWebhookSecret: "",
+    paymentProvider: "",
+    smtpHost: "",
+    smtpPort: 587,
+    smtpUser: "",
+    smtpPass: "",
+    smtpFrom: "",
     ...extra,
   };
 }
@@ -354,70 +363,22 @@ describe("API completa em modo teste", () => {
     expect(usuario.creditos).toBe(8);
   });
 
-  it("checkout parcial, quitar restante e recibo", async () => {
-    const res = await ctx.app.request("/api/creditos/checkout", {
-      method: "POST",
-      headers: { Cookie: cookie, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        plano: "criador",
-        metodo: "pix",
-        parcelas: 1,
-        parcial: true,
-      }),
-    });
-    expect(res.status).toBe(201);
-    const { pedido, creditos } = (await res.json()) as {
-      pedido: {
-        id: string;
-        status: string;
-        recibo: string;
-        restanteCentavos: number;
-      };
-      creditos: number;
-    };
-    expect(pedido.status).toBe("parcial");
-    expect(pedido.recibo).toMatch(/^KD-/);
-    expect(pedido.restanteCentavos).toBeGreaterThan(0);
-    expect(creditos).toBe(68);
-
-    const quitar = await ctx.app.request(
-      `/api/creditos/pedidos/${pedido.id}/quitar`,
-      {
+  it("sem Stripe: checkout e quitar respondem 503 e nada muda", async () => {
+    const config = await ctx.app.request("/api/config");
+    expect(await config.json()).toMatchObject({ pagamentoDisponivel: false });
+    for (const caminho of ["checkout", "pedidos/ord_x/quitar"]) {
+      const res = await ctx.app.request(`/api/creditos/${caminho}`, {
         method: "POST",
         headers: { Cookie: cookie, "Content-Type": "application/json" },
-        body: "{}",
-      },
-    );
-    const { pedido: pago } = (await quitar.json()) as {
-      pedido: { status: string; restanteCentavos: number };
-    };
-    expect(pago.status).toBe("pago");
-    expect(pago.restanteCentavos).toBe(0);
-  });
-
-  it("checkout cartão parcelado e rejeição de parcela mínima", async () => {
-    const ok = await ctx.app.request("/api/creditos/checkout", {
-      method: "POST",
-      headers: { Cookie: cookie, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        plano: "estudio",
-        metodo: "cartao",
-        parcelas: 12,
-        parcial: false,
-      }),
+        body: JSON.stringify({ plano: "criador", metodo: "pix" }),
+      });
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ erro: "payment_unavailable" });
+    }
+    const conta = await ctx.app.request("/api/creditos", {
+      headers: { Cookie: cookie },
     });
-    expect(ok.status).toBe(201);
-    const ruim = await ctx.app.request("/api/creditos/checkout", {
-      method: "POST",
-      headers: { Cookie: cookie, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        plano: "avulso",
-        metodo: "cartao",
-        parcelas: 12,
-        parcial: false,
-      }),
-    });
-    expect(ruim.status).toBe(400);
+    expect(await conta.json()).toMatchObject({ creditos: 8, pedidos: [] });
   });
 
   it("auto-exclusão apaga arquivos vencidos", async () => {
@@ -454,5 +415,347 @@ describe("API completa em modo teste", () => {
       body: JSON.stringify({ request_id: "x", status: "OK" }),
     });
     expect(res.status).toBe(401);
+  });
+});
+
+const SEGREDO = "whsec_teste";
+
+function cadastrarEm(ctx: ReturnType<typeof criarApp>, email: string) {
+  return ctx.app
+    .request("/api/auth/cadastro", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nome: "Teste", email, senha: "senha1234" }),
+    })
+    .then((res) => res.headers.get("set-cookie")?.split(";")[0] ?? "");
+}
+
+function postarEm(
+  ctx: ReturnType<typeof criarApp>,
+  caminho: string,
+  corpo: unknown,
+  cookie = "",
+) {
+  return ctx.app.request(caminho, {
+    method: "POST",
+    headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify(corpo),
+  });
+}
+
+describe("cobrança com Stripe", () => {
+  let dir: string;
+  let ctx: ReturnType<typeof criarApp>;
+  let cookie: string;
+  let enviados: URLSearchParams[];
+  let stripeFora: boolean;
+  let eventos = 0;
+
+  const fetchStripe = (async (url: string, init?: RequestInit) => {
+    expect(String(url)).toContain(
+      "https://api.stripe.com/v1/checkout/sessions",
+    );
+    if (stripeFora) return new Response("", { status: 500 });
+    if (String(url).endsWith("/expire")) return Response.json({});
+    enviados.push(new URLSearchParams(String(init?.body)));
+    const id = `cs_${enviados.length}`;
+    return Response.json({ id, url: `https://checkout.stripe.test/${id}` });
+  }) as typeof fetch;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "kadra-pay-"));
+    enviados = [];
+    stripeFora = false;
+    ctx = criarApp({
+      cfg: cfgTeste(dir, {
+        stripeSecretKey: "sk_teste",
+        stripeWebhookSecret: SEGREDO,
+      }),
+      fetchFn: fetchStripe,
+    });
+    cookie = await cadastrarEm(ctx, "pay@kadra.app");
+  });
+
+  afterEach(() => {
+    ctx.parar();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function comprar(parcial = false) {
+    const res = await postarEm(
+      ctx,
+      "/api/creditos/checkout",
+      { plano: "criador", metodo: "pix", parcelas: 1, parcial },
+      cookie,
+    );
+    expect(res.status).toBe(201);
+    return (await res.json()) as {
+      pedido: { id: string; status: string; pagoCentavos: number };
+      checkoutUrl: string;
+    };
+  }
+
+  function webhook(
+    pedidoId: string,
+    opcoes: {
+      type?: string;
+      kind?: string;
+      amount?: number;
+      status?: string;
+      id?: string;
+      segredo?: string;
+      t?: number;
+    } = {},
+  ) {
+    const corpo = JSON.stringify({
+      id: opcoes.id ?? `evt_${++eventos}`,
+      type: opcoes.type ?? "checkout.session.completed",
+      data: {
+        object: {
+          payment_status: opcoes.status ?? "paid",
+          amount_total: opcoes.amount ?? 7990,
+          currency: "brl",
+          metadata: { order_id: pedidoId, kind: opcoes.kind ?? "inicial" },
+        },
+      },
+    });
+    const t = opcoes.t ?? Math.floor(Date.now() / 1000);
+    const v1 = createHmac("sha256", opcoes.segredo ?? SEGREDO)
+      .update(`${t}.${corpo}`)
+      .digest("hex");
+    return ctx.app.request("/api/webhooks/stripe", {
+      method: "POST",
+      headers: { "Stripe-Signature": `t=${t},v1=${v1}` },
+      body: corpo,
+    });
+  }
+
+  async function conta() {
+    const res = await ctx.app.request("/api/creditos", {
+      headers: { Cookie: cookie },
+    });
+    return (await res.json()) as {
+      creditos: number;
+      pedidos: Array<{ status: string; pagoCentavos: number }>;
+    };
+  }
+
+  it("checkout cria pedido pendente com o valor do servidor", async () => {
+    const { pedido, checkoutUrl } = await comprar();
+    expect(pedido).toMatchObject({ status: "pendente", pagoCentavos: 0 });
+    expect(checkoutUrl).toContain("checkout.stripe.test");
+    const form = enviados[0];
+    expect(form.get("line_items[0][price_data][unit_amount]")).toBe("7990");
+    expect(form.get("metadata[order_id]")).toBe(pedido.id);
+    expect(form.get("metadata[kind]")).toBe("inicial");
+    expect(form.get("success_url")).toBe(
+      "https://kadra.example/?billing=ok#/creditos",
+    );
+    expect((await conta()).creditos).toBe(8);
+  });
+
+  it("parcela mínima continua rejeitada", async () => {
+    const res = await postarEm(
+      ctx,
+      "/api/creditos/checkout",
+      { plano: "avulso", metodo: "cartao", parcelas: 12 },
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    expect(enviados).toHaveLength(0);
+  });
+
+  it("falha da Stripe marca o pedido e responde 502", async () => {
+    stripeFora = true;
+    const res = await postarEm(
+      ctx,
+      "/api/creditos/checkout",
+      { plano: "criador", metodo: "pix" },
+      cookie,
+    );
+    expect(res.status).toBe(502);
+    expect((await conta()).pedidos[0].status).toBe("falhou");
+  });
+
+  it("assinatura inválida ou antiga: 401", async () => {
+    const { pedido } = await comprar();
+    const forjada = await webhook(pedido.id, { segredo: "outro" });
+    expect(forjada.status).toBe(401);
+    const antiga = await webhook(pedido.id, {
+      t: Math.floor(Date.now() / 1000) - 301,
+    });
+    expect(antiga.status).toBe(401);
+    expect((await conta()).creditos).toBe(8);
+  });
+
+  it("unpaid não credita; confirmação assíncrona credita uma vez", async () => {
+    const { pedido } = await comprar();
+    await webhook(pedido.id, { status: "unpaid" });
+    expect((await conta()).creditos).toBe(8);
+    const sucesso = "checkout.session.async_payment_succeeded";
+    await webhook(pedido.id, { type: sucesso });
+    await webhook(pedido.id, { type: sucesso });
+    expect((await conta()).creditos).toBe(68);
+  });
+
+  it("completed pago credita; repetição não credita de novo", async () => {
+    const { pedido } = await comprar();
+    expect((await webhook(pedido.id, { id: "evt_fixo" })).status).toBe(200);
+    await webhook(pedido.id, { id: "evt_fixo" });
+    await webhook(pedido.id);
+    await webhook(pedido.id, { type: "checkout.session.expired" });
+    const dados = await conta();
+    expect(dados.creditos).toBe(68);
+    expect(dados.pedidos[0]).toMatchObject({
+      status: "pago",
+      pagoCentavos: 7990,
+    });
+  });
+
+  it("parcial: só credita depois do restante", async () => {
+    const { pedido } = await comprar(true);
+    await webhook(pedido.id, { amount: 3995 });
+    let dados = await conta();
+    expect(dados.creditos).toBe(8);
+    expect(dados.pedidos[0].status).toBe("parcial");
+
+    const res = await postarEm(
+      ctx,
+      `/api/creditos/pedidos/${pedido.id}/quitar`,
+      {},
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      checkoutUrl: "https://checkout.stripe.test/cs_2",
+    });
+    expect(enviados[1].get("metadata[kind]")).toBe("restante");
+    expect(enviados[1].get("line_items[0][price_data][unit_amount]")).toBe(
+      "3995",
+    );
+    expect((await conta()).pedidos[0].status).toBe("parcial");
+
+    await webhook(pedido.id, { kind: "restante", amount: 3995 });
+    await webhook(pedido.id, { kind: "restante", amount: 3995 });
+    dados = await conta();
+    expect(dados.creditos).toBe(68);
+    expect(dados.pedidos[0]).toMatchObject({
+      status: "pago",
+      pagoCentavos: 7990,
+    });
+  });
+
+  it("valor divergente não credita", async () => {
+    const { pedido } = await comprar();
+    await webhook(pedido.id, { amount: 100 });
+    const dados = await conta();
+    expect(dados.creditos).toBe(8);
+    expect(dados.pedidos[0].status).toBe("pendente");
+  });
+
+  it("pagamento falho ou expirado encerra o pedido pendente", async () => {
+    const falho = (await comprar()).pedido.id;
+    const vencido = (await comprar()).pedido.id;
+    await webhook(falho, {
+      type: "checkout.session.async_payment_failed",
+    });
+    await webhook(vencido, { type: "checkout.session.expired" });
+    const dados = await conta();
+    expect(dados.pedidos.map((p) => p.status).sort()).toEqual([
+      "expirado",
+      "falhou",
+    ]);
+    expect(dados.creditos).toBe(8);
+  });
+
+  it("quitar pedido alheio: 404; sem sessão: 401", async () => {
+    const { pedido } = await comprar(true);
+    await webhook(pedido.id, { amount: 3995 });
+    const caminho = `/api/creditos/pedidos/${pedido.id}/quitar`;
+    const outro = await cadastrarEm(ctx, "outro@kadra.app");
+    expect((await postarEm(ctx, caminho, {}, outro)).status).toBe(404);
+    expect((await postarEm(ctx, caminho, {})).status).toBe(401);
+    expect(enviados).toHaveLength(1);
+  });
+});
+
+describe("recuperação de senha", () => {
+  let dir: string;
+  let ctx: ReturnType<typeof criarApp>;
+  let cookie: string;
+  let emails: Email[];
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "kadra-reset-"));
+    emails = [];
+    ctx = criarApp({
+      cfg: cfgTeste(dir),
+      enviarEmail: async (email) => void emails.push(email),
+    });
+    cookie = await cadastrarEm(ctx, "senha@kadra.app");
+  });
+
+  afterEach(() => {
+    ctx.parar();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const esqueci = (email: string) =>
+    postarEm(ctx, "/api/auth/esqueci", { email, idioma: "pt" });
+  const redefinir = (token: string, senha = "novasenha1") =>
+    postarEm(ctx, "/api/auth/redefinir", { token, senha });
+  const tokenDe = (email: Email) =>
+    email.text.match(
+      /https:\/\/kadra\.example\/#\/reset\?token=([\w-]+)/,
+    )?.[1] ?? "";
+
+  it("responde igual com ou sem conta e guarda só o hash", async () => {
+    const existe = await esqueci("senha@kadra.app");
+    const naoExiste = await esqueci("ninguem@kadra.app");
+    expect([existe.status, naoExiste.status]).toEqual([200, 200]);
+    expect(await existe.text()).toBe(await naoExiste.text());
+    expect(emails).toHaveLength(1);
+    expect(emails[0].subject).toBe("Redefina sua senha da Kadra");
+    const linhas = ctx.db
+      .prepare("SELECT token_hash FROM password_resets")
+      .all();
+    const hash = createHash("sha256").update(tokenDe(emails[0])).digest("hex");
+    expect(linhas).toEqual([{ token_hash: hash }]);
+  });
+
+  it("troca a senha, derruba sessões e recusa reuso", async () => {
+    await esqueci("senha@kadra.app");
+    await esqueci("senha@kadra.app");
+    const [antigo, novo] = emails.map(tokenDe);
+    expect((await redefinir(antigo)).status).toBe(400);
+    expect((await redefinir(novo, "curta")).status).toBe(400);
+    expect((await redefinir(novo)).status).toBe(200);
+    const eu = await ctx.app.request("/api/auth/eu", {
+      headers: { Cookie: cookie },
+    });
+    expect(eu.status).toBe(401);
+    const entrar = (senha: string) =>
+      postarEm(ctx, "/api/auth/entrar", { email: "senha@kadra.app", senha });
+    expect((await entrar("senha1234")).status).toBe(401);
+    expect((await entrar("novasenha1")).status).toBe(200);
+    const reuso = await redefinir(novo);
+    expect(await reuso.json()).toEqual({ erro: "reset_invalid" });
+  });
+
+  it("recusa token expirado", async () => {
+    await esqueci("senha@kadra.app");
+    ctx.db
+      .prepare("UPDATE password_resets SET expires_at = ?")
+      .run(new Date(Date.now() - 1000).toISOString());
+    expect((await redefinir(tokenDe(emails[0]))).status).toBe(400);
+  });
+
+  it("limita pedidos e tentativas por IP", async () => {
+    for (let i = 0; i < 5; i++)
+      expect((await esqueci("x@kadra.app")).status).toBe(200);
+    expect((await esqueci("x@kadra.app")).status).toBe(429);
+    for (let i = 0; i < 10; i++)
+      expect((await redefinir("nada")).status).toBe(400);
+    expect((await redefinir("nada")).status).toBe(429);
   });
 });

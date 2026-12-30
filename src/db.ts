@@ -49,6 +49,9 @@ export interface Order {
   recibo: string;
   vence_em: string | null;
   criado_em: string;
+  stripe_session_id: string | null;
+  /** Valor da primeira cobrança: o total ou a metade no pagamento parcial. */
+  inicial_centavos: number | null;
 }
 
 export function abrirDb(dataDir: string): DatabaseSync {
@@ -94,8 +97,43 @@ export function abrirDb(dataDir: string): DatabaseSync {
       metodo TEXT NOT NULL, parcelas INTEGER NOT NULL, status TEXT NOT NULL,
       recibo TEXT NOT NULL, vence_em TEXT, criado_em TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS stripe_events (
+      id TEXT PRIMARY KEY, criado_em TEXT
+    );
+    CREATE TABLE IF NOT EXISTS password_resets (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+      criado_em TEXT NOT NULL
+    );
   `);
+  adicionarColuna(db, "orders", "stripe_session_id", "TEXT");
+  adicionarColuna(db, "orders", "inicial_centavos", "INTEGER");
   return db;
+}
+
+/** Migração aditiva: bancos já existentes ganham a coluna sem perder dados. */
+function adicionarColuna(
+  db: DatabaseSync,
+  tabela: string,
+  coluna: string,
+  tipo: string,
+) {
+  const colunas = db.prepare(`PRAGMA table_info(${tabela})`).all();
+  if (!colunas.some((c) => c.name === coluna))
+    db.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${tipo}`);
+}
+
+/** Tudo ou nada: `fn` é síncrona, então nada se intercala na transação. */
+export function transacao<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const resultado = fn();
+    db.exec("COMMIT");
+    return resultado;
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 export function agora(): string {

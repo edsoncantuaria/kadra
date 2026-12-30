@@ -22,6 +22,7 @@ export interface Config {
   limiteDiario: number;
   modelos: ModeloCfg[];
   planos: Plano[];
+  pagamentoDisponivel: boolean;
 }
 export interface Job {
   id: string;
@@ -48,7 +49,7 @@ export interface Pedido {
   restanteCentavos: number;
   metodo: string;
   parcelas: number;
-  status: string;
+  status: "pendente" | "parcial" | "pago" | "falhou" | "expirado";
   recibo: string;
   venceEm: string | null;
 }

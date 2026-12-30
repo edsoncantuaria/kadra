@@ -17,15 +17,11 @@ import {
   novoId,
   novoToken,
 } from "./auth.js";
-import { modoTeste, type Config } from "./config.js";
-import {
-  abrirDb,
-  agora,
-  somarDias,
-  type Job,
-  type Order,
-  type User,
-} from "./db.js";
+import { modoTeste, stripeConfigurado, type Config } from "./config.js";
+import { registrarCobranca } from "./billing.js";
+import { criarEnviador, type EnviarEmail } from "./mail.js";
+import { registrarRecuperacao } from "./recovery.js";
+import { abrirDb, agora, somarDias, type Job, type User } from "./db.js";
 import {
   custoCreditos,
   duracaoMp4,
@@ -38,8 +34,6 @@ import {
   PLANOS,
   tipoFoto,
   tipoVideo,
-  validarPagamento,
-  valoresPagamento,
 } from "./domain.js";
 import { buscarJwks, FalClient, verificarAssinaturaWebhook } from "./fal.js";
 import {
@@ -54,6 +48,7 @@ export interface AppDeps {
   fal?: FalClient;
   buscarChaves?: () => Promise<Array<{ x?: string }>>;
   fetchFn?: typeof fetch;
+  enviarEmail?: EnviarEmail | null;
 }
 
 const COOKIE = "kadra_sessao";
@@ -356,6 +351,7 @@ export function criarApp(deps: AppDeps) {
         custo10: custoCreditos(m.id, 10),
       })),
       planos: PLANOS,
+      pagamentoDisponivel: stripeConfigurado(cfg),
     }),
   );
 
@@ -714,6 +710,20 @@ export function criarApp(deps: AppDeps) {
   });
 
   registrarCompartilhamento({ app, db, usuarioDaSessao, servirArquivo });
+  registrarCobranca({
+    app,
+    db,
+    cfg,
+    fetchFn,
+    usuarioDaSessao,
+    moverCreditos,
+  });
+  registrarRecuperacao({
+    app,
+    db,
+    cfg,
+    enviarEmail: deps.enviarEmail ?? criarEnviador(cfg),
+  });
 
   app.post("/api/webhooks/fal", async (c) => {
     const corpo = new Uint8Array(await c.req.arrayBuffer());
@@ -751,120 +761,6 @@ export function criarApp(deps: AppDeps) {
       falharJob(job, "provider_error");
     }
     return c.json({ ok: true });
-  });
-
-  const checkoutSchema = z.object({
-    plano: z.string(),
-    metodo: z.enum(["pix", "cartao", "boleto"]),
-    parcelas: z.number().int().min(1).max(12).default(1),
-    parcial: z.boolean().default(false),
-  });
-
-  app.post("/api/creditos/checkout", async (c) => {
-    const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "session_expired" }, 401);
-    const parsed = checkoutSchema.safeParse(
-      await c.req.json().catch(() => null),
-    );
-    if (!parsed.success) return c.json({ erro: "invalid_checkout" }, 400);
-    const plano = PLANOS.find((p) => p.id === parsed.data.plano);
-    if (!plano) return c.json({ erro: "invalid_pack" }, 400);
-    const erro = validarPagamento(plano, parsed.data);
-    if (erro) return c.json({ erro }, 400);
-    const valores = valoresPagamento(plano, parsed.data);
-    const id = novoId("ord");
-    const recibo = `KD-${id.slice(4, 10).toUpperCase()}`;
-    const criado = agora();
-    db.prepare(
-      `INSERT INTO orders (id, user_id, plano, creditos, total_centavos,
-        pago_centavos, metodo, parcelas, status, recibo, vence_em, criado_em)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      user.id,
-      plano.id,
-      plano.creditos,
-      valores.total,
-      valores.agora,
-      parsed.data.metodo,
-      parsed.data.parcelas,
-      valores.restante > 0 ? "parcial" : "pago",
-      recibo,
-      valores.restante > 0 ? somarDias(criado, 7) : null,
-      criado,
-    );
-    moverCreditos(user.id, plano.creditos, `plano-${plano.id}`, id);
-    const order = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(id) as unknown as Order;
-    const atualizado = db
-      .prepare("SELECT * FROM users WHERE id = ?")
-      .get(user.id) as unknown as User;
-    return c.json(
-      {
-        pedido: pedidoPublico(order),
-        creditos: atualizado.creditos,
-        demo: true,
-      },
-      201,
-    );
-  });
-
-  app.post("/api/creditos/pedidos/:id/quitar", (c) => {
-    const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "session_expired" }, 401);
-    const order = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(c.req.param("id")) as unknown as Order | undefined;
-    if (!order || order.user_id !== user.id)
-      return c.json({ erro: "order_not_found" }, 404);
-    if (order.status !== "parcial") return c.json({ erro: "nothing_due" }, 409);
-    db.prepare(
-      "UPDATE orders SET pago_centavos = total_centavos, status = 'pago', vence_em = NULL WHERE id = ?",
-    ).run(order.id);
-    const atualizado = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(order.id) as unknown as Order;
-    return c.json({ pedido: pedidoPublico(atualizado), demo: true });
-  });
-
-  function pedidoPublico(o: Order) {
-    const plano = PLANOS.find((p) => p.id === o.plano);
-    return {
-      id: o.id,
-      plano: o.plano,
-      planoNome: plano?.nome ?? o.plano,
-      creditos: o.creditos,
-      totalCentavos: o.total_centavos,
-      pagoCentavos: o.pago_centavos,
-      restanteCentavos: o.total_centavos - o.pago_centavos,
-      metodo: o.metodo,
-      parcelas: o.parcelas,
-      status: o.status,
-      recibo: o.recibo,
-      venceEm: o.vence_em,
-      criadoEm: o.criado_em,
-    };
-  }
-
-  app.get("/api/creditos", (c) => {
-    const user = usuarioDaSessao(c);
-    if (!user) return c.json({ erro: "session_expired" }, 401);
-    const pedidos = db
-      .prepare(
-        "SELECT * FROM orders WHERE user_id = ? ORDER BY criado_em DESC LIMIT 50",
-      )
-      .all(user.id) as unknown as Order[];
-    const extrato = db
-      .prepare(
-        "SELECT delta, motivo, ref, criado_em FROM credit_ledger WHERE user_id = ? ORDER BY criado_em DESC LIMIT 50",
-      )
-      .all(user.id);
-    return c.json({
-      creditos: user.creditos,
-      pedidos: pedidos.map(pedidoPublico),
-      extrato,
-    });
   });
 
   async function seedDemo() {

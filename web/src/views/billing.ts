@@ -14,7 +14,6 @@ import {
   aoClicar,
   comboHtml,
   esc,
-  fecharModal,
   ligarCombos,
   toast,
   valorCombo,
@@ -27,10 +26,27 @@ const forma = (p: Pedido) =>
   p.metodo === "cartao"
     ? `${t("pay.cartao")} ${p.parcelas}x`
     : tOu(`pay.${p.metodo}`, p.metodo);
-const situacao = (p: Pedido) =>
-  t(p.status === "pago" ? "bill.paid" : "bill.partial");
+const SITUACAO = {
+  pendente: "bill.pending",
+  parcial: "bill.partial",
+  pago: "bill.paid",
+  falhou: "bill.failed",
+  expirado: "bill.expired",
+} as const;
+const situacao = (p: Pedido) => t(SITUACAO[p.status]);
 const restante = (p: Pedido) =>
   `${reais(p.restanteCentavos)}${p.venceEm ? ` · ${data(p.venceEm)}` : ""}`;
+
+/** Aviso da volta do Checkout (`?billing=ok|cancel`), mostrado uma vez. */
+function avisarRetorno() {
+  const url = new URL(location.href);
+  const retorno = url.searchParams.get("billing");
+  if (!retorno) return;
+  url.searchParams.delete("billing");
+  history.replaceState(null, "", url);
+  if (retorno === "ok") toast(t("toast.payment.ok"));
+  if (retorno === "cancel") toast(t("toast.payment.cancel"));
+}
 
 export async function telaCreditos() {
   const main = shell("creditos");
@@ -49,15 +65,19 @@ export async function telaCreditos() {
   }
   if (!main.isConnected) return; // a rota mudou durante a carga
   atualizarShell();
+  avisarRetorno();
   const saldo = estado.usuario?.creditos ?? 0;
+  const disponivel = estado.cfg?.pagamentoDisponivel === true;
+  const travado = disponivel ? "" : "disabled";
   main.innerHTML = `${titulo}
     <p class="saldo"><strong class="mono">${saldo}</strong> ${t("bill.balance")}
       ${saldo < SALDO_BAIXO ? `<span class="aviso-saldo">${t("account.low")}</span>` : ""}</p>
-    <section><h2>${t("bill.buy")}</h2><ul class="pacotes">
+    <section><h2>${t("bill.buy")}</h2>
+      ${disponivel ? "" : `<p class="aviso" role="status">${t("bill.unavailable")}</p>`}<ul class="pacotes">
       ${(estado.cfg?.planos ?? [])
         .map(
           (p) =>
-            `<li><span>${nomePacote(p.id)}</span><span class="mono">${t("account.balance", { n: p.creditos })}</span><span class="mono">${reais(p.precoCentavos)}</span><button type="button" class="btn btn-accent" data-pacote="${p.id}">${t("bill.buy")}</button></li>`,
+            `<li><span>${nomePacote(p.id)}</span><span class="mono">${t("account.balance", { n: p.creditos })}</span><span class="mono">${reais(p.precoCentavos)}</span><button type="button" class="btn btn-accent" data-pacote="${p.id}" ${travado}>${t("bill.buy")}</button></li>`,
         )
         .join("")}</ul></section>
     <section><h2>${t("bill.history")}</h2>
@@ -68,10 +88,10 @@ export async function telaCreditos() {
           .map(
             (p) =>
               `<tr><td class="mono">${esc(p.recibo)}</td><td>${nomePacote(p.plano)}</td>
-              <td class="mono">${reais(p.totalCentavos)}${p.restanteCentavos ? `<small>${t("bill.due")}: ${restante(p)}</small>` : ""}</td>
+              <td class="mono">${reais(p.totalCentavos)}${p.status === "parcial" ? `<small>${t("bill.due")}: ${restante(p)}</small>` : ""}</td>
               <td>${forma(p)}</td><td class="${p.status}">${situacao(p)}</td>
               <td><button type="button" class="btn" data-recibo="${p.id}">${t("bill.receipt.n")}</button>
-              ${p.status === "parcial" ? `<button type="button" class="btn btn-accent" data-quitar="${p.id}">${t("bill.payrest")}</button>` : ""}</td></tr>`,
+              ${p.status === "parcial" ? `<button type="button" class="btn btn-accent" data-quitar="${p.id}" ${travado}>${t("bill.payrest")}</button>` : ""}</td></tr>`,
           )
           .join("")}</tbody></table></div>`
           : `<p class="apoio">${t("bill.none")}</p>`
@@ -87,9 +107,10 @@ export async function telaCreditos() {
   aoClicar(main, "[data-quitar]", async (b) => {
     b.disabled = true;
     try {
-      await postar(`/api/creditos/pedidos/${b.dataset.quitar}/quitar`);
-      toast(t("toast.settled"));
-      void telaCreditos();
+      const r = await postar<{ checkoutUrl: string }>(
+        `/api/creditos/pedidos/${b.dataset.quitar}/quitar`,
+      );
+      location.assign(r.checkoutUrl);
     } catch (err) {
       b.disabled = false;
       toast((err as Error).message, true);
@@ -107,10 +128,9 @@ function abrirRecibo(p: Pedido) {
       ${linha(t("pay.released"), p.creditos)}
       ${linha(t("bill.total"), reais(p.totalCentavos))}
       ${linha(t("bill.paidnow"), reais(p.pagoCentavos))}
-      ${p.restanteCentavos ? linha(t("bill.due"), restante(p)) : ""}
+      ${p.status === "parcial" ? linha(t("bill.due"), restante(p)) : ""}
       ${linha(t("bill.method"), forma(p))}
       ${linha(t("bill.status"), situacao(p))}</dl>
-     <p class="apoio">${t("pay.nocharge")}</p>
      <button type="button" class="btn" data-imprimir>${t("bill.print")}</button>`,
   );
   aoClicar(d, "[data-imprimir]", () => window.print());
@@ -133,7 +153,6 @@ function abrirCheckout(plano: Plano) {
      <div class="alternar"><div><strong>${t("pay.half")}</strong><small>${t("pay.half.p")}</small></div>
        <button type="button" role="switch" aria-checked="false" aria-label="${t("pay.half")}" data-metade></button></div>
      <dl class="ficha" data-resumo></dl>
-     <p class="apoio">${t("pay.nocharge")}</p>
      <p class="erro-campo" role="alert"></p>
      <button type="button" class="btn btn-accent btn-grande" data-confirmar>${t("pay.confirm")}</button>`,
   );
@@ -167,15 +186,11 @@ function abrirCheckout(plano: Plano) {
   aoClicar(d, "[data-confirmar]", async (b) => {
     b.disabled = true;
     try {
-      const r = await postar<{ pedido: Pedido; creditos: number }>(
+      const r = await postar<{ checkoutUrl: string }>(
         "/api/creditos/checkout",
         { plano: plano.id, metodo, parcelas: nParcelas(), parcial },
       );
-      if (estado.usuario) estado.usuario.creditos = r.creditos;
-      fecharModal();
-      await telaCreditos();
-      abrirRecibo(r.pedido);
-      toast(t("toast.credits", { n: r.creditos }));
+      location.assign(r.checkoutUrl);
     } catch (err) {
       b.disabled = false;
       $(".erro-campo", d).textContent = (err as Error).message;
