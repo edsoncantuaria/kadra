@@ -23,6 +23,7 @@ export interface Config {
   modelos: ModeloCfg[];
   planos: Plano[];
   pagamentoDisponivel: boolean;
+  stripeModoTeste: boolean;
 }
 export interface Job {
   id: string;

@@ -679,6 +679,30 @@ describe("cobrança com Stripe", () => {
   });
 });
 
+describe("config pública da Stripe", () => {
+  it.each([
+    ["sk_test_exemplo123", true],
+    ["sk_live_exemplo123", false],
+    ["", false],
+  ])("chave %j → stripeModoTeste %s", async (chave, esperado) => {
+    const dir = mkdtempSync(join(tmpdir(), "kadra-cfg-"));
+    const ctx = criarApp({
+      cfg: cfgTeste(dir, {
+        stripeSecretKey: chave,
+        stripeWebhookSecret: "whsec_exemplo",
+      }),
+    });
+    try {
+      const corpo = await (await ctx.app.request("/api/config")).text();
+      expect(JSON.parse(corpo).stripeModoTeste).toBe(esperado);
+      expect(corpo).not.toMatch(/sk_|exemplo/);
+    } finally {
+      ctx.parar();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("recuperação de senha", () => {
   let dir: string;
   let ctx: ReturnType<typeof criarApp>;

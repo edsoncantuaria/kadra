@@ -337,6 +337,12 @@ dialog::backdrop {
   font-weight: 700;
 }
 
+.cartao {
+  white-space: nowrap;
+  color: var(--accent-deep);
+  user-select: all;
+}
+
 #toasts {
   position: fixed;
   z-index: 100;

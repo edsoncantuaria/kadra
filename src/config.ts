@@ -50,6 +50,10 @@ export function modoTeste(cfg: Config): boolean {
   return cfg.falKey.trim() === "";
 }
 
+export function stripeModoTeste(cfg: Config): boolean {
+  return cfg.stripeSecretKey.startsWith("sk_test_");
+}
+
 export function stripeConfigurado(cfg: Config): boolean {
   return (
     cfg.stripeSecretKey !== "" &&

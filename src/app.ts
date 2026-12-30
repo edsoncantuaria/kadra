@@ -17,7 +17,12 @@ import {
   novoId,
   novoToken,
 } from "./auth.js";
-import { modoTeste, stripeConfigurado, type Config } from "./config.js";
+import {
+  modoTeste,
+  stripeConfigurado,
+  stripeModoTeste,
+  type Config,
+} from "./config.js";
 import { registrarCobranca } from "./billing.js";
 import { criarEnviador, type EnviarEmail } from "./mail.js";
 import { registrarRecuperacao } from "./recovery.js";
@@ -352,6 +357,7 @@ export function criarApp(deps: AppDeps) {
       })),
       planos: PLANOS,
       pagamentoDisponivel: stripeConfigurado(cfg),
+      stripeModoTeste: stripeModoTeste(cfg),
     }),
   );
 

@@ -14,6 +14,7 @@ import {
   aoClicar,
   comboHtml,
   esc,
+  fecharModal,
   ligarCombos,
   toast,
   valorCombo,
@@ -104,17 +105,62 @@ export async function telaCreditos() {
     const pedido = pedidos.find((p) => p.id === b.dataset.recibo);
     if (pedido) abrirRecibo(pedido);
   });
-  aoClicar(main, "[data-quitar]", async (b) => {
-    b.disabled = true;
-    try {
-      const r = await postar<{ checkoutUrl: string }>(
-        `/api/creditos/pedidos/${b.dataset.quitar}/quitar`,
-      );
-      location.assign(r.checkoutUrl);
-    } catch (err) {
-      b.disabled = false;
-      toast((err as Error).message, true);
-    }
+  aoClicar(main, "[data-quitar]", (b) => {
+    irAoCheckout(
+      b,
+      () => postar(`/api/creditos/pedidos/${b.dataset.quitar}/quitar`),
+      (erro) => toast(erro, true),
+    );
+  });
+}
+
+type PedirCheckout = () => Promise<{ checkoutUrl: string }>;
+
+async function redirecionar(
+  botao: HTMLButtonElement,
+  pedir: PedirCheckout,
+  aoFalhar: (erro: string) => void,
+  cancelado = () => false,
+) {
+  botao.disabled = true;
+  try {
+    const { checkoutUrl } = await pedir();
+    if (!cancelado()) location.assign(checkoutUrl);
+  } catch (err) {
+    botao.disabled = false;
+    aoFalhar((err as Error).message);
+  }
+}
+
+/** Em modo de teste da Stripe, o pedido só é criado após a confirmação. */
+function irAoCheckout(
+  botao: HTMLButtonElement,
+  pedir: PedirCheckout,
+  aoFalhar: (erro: string) => void,
+) {
+  if (!estado.cfg?.stripeModoTeste)
+    return void redirecionar(botao, pedir, aoFalhar);
+  const cartao = (numero: string) =>
+    `<code class="mono cartao">${numero}</code>`;
+  const d = abrirModal(
+    t("sim.title"),
+    `<p class="apoio">${t("sim.body")}</p>
+     <p>${t("sim.approve", { card: cartao("4242 4242 4242 4242") })}</p>
+     <p>${t("sim.decline", { card: cartao("4000 0000 0000 0002") })}</p>
+     <p class="erro-campo" role="alert"></p>
+     <div class="acoes">
+       <button type="button" class="btn" data-cancelar autofocus>${t("sim.cancel")}</button>
+       <button type="button" class="btn btn-accent" data-seguir>${t("sim.continue")}</button></div>`,
+  );
+  aoClicar(d, "[data-cancelar]", fecharModal);
+  aoClicar(d, "[data-seguir]", (seguir) => {
+    void redirecionar(
+      seguir,
+      pedir,
+      (erro) => ($(".erro-campo", d).textContent = erro),
+      // Fechado durante o pedido: a pessoa desistiu, não navegar.
+      () => !d.isConnected,
+    );
   });
 }
 
@@ -183,18 +229,19 @@ function abrirCheckout(plano: Plano) {
     b.setAttribute("aria-checked", String(parcial));
     resumo();
   });
-  aoClicar(d, "[data-confirmar]", async (b) => {
-    b.disabled = true;
-    try {
-      const r = await postar<{ checkoutUrl: string }>(
-        "/api/creditos/checkout",
-        { plano: plano.id, metodo, parcelas: nParcelas(), parcial },
-      );
-      location.assign(r.checkoutUrl);
-    } catch (err) {
-      b.disabled = false;
-      $(".erro-campo", d).textContent = (err as Error).message;
-    }
+  aoClicar(d, "[data-confirmar]", (b) => {
+    // Lido agora: o pop-up de simulação substitui este modal.
+    const pedido = {
+      plano: plano.id,
+      metodo,
+      parcelas: nParcelas(),
+      parcial,
+    };
+    irAoCheckout(
+      b,
+      () => postar("/api/creditos/checkout", pedido),
+      (erro) => ($(".erro-campo", d).textContent = erro),
+    );
   });
   resumo();
 }

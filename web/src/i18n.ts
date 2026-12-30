@@ -421,6 +421,32 @@ const T = {
     "Créditos del paquete",
   ],
   "pay.confirm": ["Confirm purchase", "Confirmar compra", "Confirmar compra"],
+  "sim.title": [
+    "Simulate the payment",
+    "Simular o pagamento",
+    "Simular el pago",
+  ],
+  "sim.body": [
+    "This checkout uses Stripe in test mode. No real amount is charged.",
+    "Este checkout usa a Stripe em modo de teste. Nenhum valor real é cobrado.",
+    "Este checkout usa Stripe en modo de prueba. No se cobra ningún importe real.",
+  ],
+  "sim.approve": [
+    "To approve, use card {card}, any future expiry and any CVC.",
+    "Para aprovar, use o cartão {card}, qualquer validade futura e qualquer CVC.",
+    "Para aprobar, usa la tarjeta {card}, cualquier vencimiento futuro y cualquier CVC.",
+  ],
+  "sim.decline": [
+    "To decline, use card {card}.",
+    "Para recusar, use o cartão {card}.",
+    "Para rechazar, usa la tarjeta {card}.",
+  ],
+  "sim.continue": [
+    "Continue to checkout",
+    "Continuar para o checkout",
+    "Continuar al checkout",
+  ],
+  "sim.cancel": ["Cancel", "Cancelar", "Cancelar"],
   "toast.queued": ["Render queued.", "Render na fila.", "Render en cola."],
   "toast.offline": [
     "Offline: stored on this device and sent on reconnect.",

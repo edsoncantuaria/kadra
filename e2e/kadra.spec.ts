@@ -225,3 +225,142 @@ test("PWA instalável: manifest e service worker", async ({ page }) => {
   });
   expect(sw).toBe(true);
 });
+
+const CHECKOUT = "https://checkout.stripe.test/sessao";
+
+/** Liga o pagamento só no navegador: nada chega à Stripe. */
+async function simularStripe(page: Page, stripeModoTeste: boolean) {
+  const pedidos: string[] = [];
+  await page.route("**/api/config", async (rota) => {
+    const res = await rota.fetch();
+    await rota.fulfill({
+      json: {
+        ...(await res.json()),
+        pagamentoDisponivel: true,
+        stripeModoTeste,
+      },
+    });
+  });
+  await page.route("**/api/creditos", (rota) =>
+    rota.fulfill({
+      json: {
+        creditos: 8,
+        pedidos: [
+          {
+            id: "ord_parcial",
+            plano: "criador",
+            creditos: 60,
+            totalCentavos: 7990,
+            pagoCentavos: 3995,
+            restanteCentavos: 3995,
+            metodo: "pix",
+            parcelas: 1,
+            status: "parcial",
+            recibo: "KD-TESTE1",
+            venceEm: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(
+    /\/api\/creditos\/(checkout|pedidos\/.+\/quitar)$/,
+    (rota) => {
+      pedidos.push(new URL(rota.request().url()).pathname);
+      return rota.fulfill({ json: { checkoutUrl: CHECKOUT } });
+    },
+  );
+  await page.route(CHECKOUT, (rota) =>
+    rota.fulfill({ contentType: "text/html", body: "<h1>checkout</h1>" }),
+  );
+  return pedidos;
+}
+
+const comprar = async (page: Page) => {
+  await page.getByRole("button", { name: "Buy credits" }).first().click();
+  await page.getByRole("button", { name: "Confirm purchase" }).click();
+};
+const quitar = (page: Page) =>
+  page.getByRole("button", { name: "Pay remaining" }).click();
+
+test.describe("checkout com a Stripe simulada no navegador", () => {
+  // O service worker esconderia as requisições do page.route.
+  test.use({ serviceWorkers: "block" });
+
+  test("modo teste: pop-up antes do checkout; cancelar não navega", async ({
+    page,
+  }) => {
+    const pedidos = await simularStripe(page, true);
+    await cadastrar(page);
+    await page.goto("/#/creditos");
+    const modal = page.locator("dialog[open]");
+
+    for (const iniciar of [comprar, quitar]) {
+      for (const cancelar of [
+        () => modal.getByRole("button", { name: "Cancel" }).click(),
+        () => page.keyboard.press("Escape"),
+        () => page.mouse.click(5, 5),
+      ]) {
+        await iniciar(page);
+        await expect(
+          modal.getByRole("heading", { name: "Simulate the payment" }),
+        ).toBeVisible();
+        await expect(modal.locator("code.cartao")).toHaveText([
+          "4242 4242 4242 4242",
+          "4000 0000 0000 0002",
+        ]);
+        await cancelar();
+        await expect(modal).toHaveCount(0);
+        await expect.poll(() => rolagem(page)).toBe("");
+      }
+    }
+    expect(pedidos).toEqual([]);
+    expect(page.url()).toContain("#/creditos");
+
+    await comprar(page);
+    expect(await rolagem(page)).toBe("hidden");
+    await semViolacoes(page);
+    await modal.getByRole("button", { name: "Continue to checkout" }).click();
+    await expect(page).toHaveURL(CHECKOUT);
+    expect(pedidos).toEqual(["/api/creditos/checkout"]);
+
+    await page.goto("/#/creditos");
+    await quitar(page);
+    await modal.getByRole("button", { name: "Continue to checkout" }).click();
+    await expect(page).toHaveURL(CHECKOUT);
+    expect(pedidos[1]).toBe("/api/creditos/pedidos/ord_parcial/quitar");
+  });
+
+  test("modo live: vai direto ao checkout, sem pop-up", async ({ page }) => {
+    const pedidos = await simularStripe(page, false);
+    await cadastrar(page);
+    for (const iniciar of [comprar, quitar]) {
+      await page.goto("/#/creditos");
+      await iniciar(page);
+      await expect(page).toHaveURL(CHECKOUT);
+    }
+    expect(pedidos).toHaveLength(2);
+  });
+
+  test("pop-up em pt-BR e es cabe em 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await simularStripe(page, true);
+    await cadastrar(page);
+    for (const [lang, titulo, continuar] of [
+      ["pt", "Simular o pagamento", "Continuar para o checkout"],
+      ["es", "Simular el pago", "Continuar al checkout"],
+    ]) {
+      await page.evaluate((l) => localStorage.setItem("kadra-lang", l), lang);
+      await page.goto("/#/creditos");
+      await page.reload();
+      await page.locator("[data-quitar]").click();
+      const modal = page.locator("dialog[open]");
+      await expect(modal.getByRole("heading", { name: titulo })).toBeVisible();
+      await expect(
+        modal.getByRole("button", { name: continuar }),
+      ).toBeVisible();
+      await semOverflow(page);
+      await semViolacoes(page);
+    }
+  });
+});
