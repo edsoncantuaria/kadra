@@ -97,7 +97,7 @@ export function telaInicio() {
     </section>
     <section class="final"><h2>${t("final.title")}</h2><a class="btn btn-accent btn-grande" href="#/criar">${t("top.open")}</a></section>
   </main>
-  <footer class="rodape">${marca()}<span>${t("foot.purge", { h })}</span></footer>`;
+  <footer class="rodape">${marca()}<span>${t("foot.purge", { h })}</span><span>${t("foot.photos")} <a href="https://unsplash.com" target="_blank" rel="noopener noreferrer">Unsplash</a></span></footer>`;
 
   aoClicar($("#app"), "[data-ancora]", (a, e) => {
     e.preventDefault(); // o hash é a rota do app

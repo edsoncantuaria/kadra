@@ -1,5 +1,10 @@
 # Changelog
 
+## Não lançado
+
+- Faixa de filme e tira de autenticação usam fotos reais do Unsplash no lugar
+  dos desenhos em SVG, com crédito no rodapé da landing.
+
 ## 1.1.0 — 2026-12-30
 
 - Identidade nova: cinema obsidian + electric acid-lime, raios 3–4px, faixa de

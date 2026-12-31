@@ -87,6 +87,7 @@ const T = {
     "Arquivos excluídos automaticamente após {h}h.",
     "Los archivos se borran automáticamente tras {h}h.",
   ],
+  "foot.photos": ["Photos from", "Fotos do", "Fotos de"],
   "auth.signin": ["Sign in", "Entrar", "Iniciar sesión"],
   "auth.signin.sub": [
     "Open the studio and pick up the queue.",

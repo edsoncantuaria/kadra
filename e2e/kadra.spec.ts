@@ -69,6 +69,37 @@ test("landing: sem planos nem modo teste, três idiomas e axe", async ({
   );
 });
 
+test("filmstrip com fotos reais, crédito e câmera parada sem movimento", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const fotos = page.locator(".faixa .quadro img");
+  await expect(fotos).toHaveCount(12);
+  await expect
+    .poll(() =>
+      fotos.evaluateAll((imgs) =>
+        imgs.every((i) => (i as HTMLImageElement).naturalWidth === 720),
+      ),
+    )
+    .toBe(true);
+  const resposta = await page.request.get("/fotos/barco.jpg");
+  expect(resposta.headers()["content-type"]).toBe("image/jpeg");
+  for (const camera of ["Push-in", "Orbit", "Slow Pan"]) {
+    await page.getByRole("button", { name: camera }).click();
+    await expect(fotos.first()).toHaveCSS("animation-name", "none");
+  }
+  await expect(
+    page.getByRole("link", { name: "Unsplash", exact: true }),
+  ).toHaveAttribute("href", "https://unsplash.com");
+  await page.goto("/#/entrar");
+  await expect(page.locator(".auth-tira .quadro img")).toHaveCount(4);
+  for (const quadro of await page.locator(".auth-tira .quadro").all()) {
+    const caixa = await quadro.boundingBox();
+    expect(caixa!.width / caixa!.height).toBeCloseTo(9 / 16, 2);
+  }
+});
+
 test("login sem credenciais preenchidas e erro traduzido", async ({ page }) => {
   await page.goto("/#/entrar");
   await expect(page.getByLabel("Email")).toHaveValue("");
