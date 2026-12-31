@@ -77,8 +77,7 @@ sequenceDiagram
 
 Acessado pelo menu da conta. Pacotes avulsos de 10, 60 e 200 créditos: Pix,
 boleto ou cartão em 1–12x (parcela mínima de R$ 5), metade agora e o restante
-em 7 dias, histórico e recibo imprimível. Não há gateway de pagamento ligado: o
-pedido é registrado e **nenhum valor é cobrado**.
+em 7 dias, histórico e recibo imprimível. Os créditos são vendidos pelo Stripe Checkout e adicionados depois que um webhook assinado confirma o pagamento. Sem `STRIPE_SECRET_KEY` e `STRIPE_WEBHOOK_SECRET`, a compra fica indisponível. No modo de teste, um diálogo explica como simular o pagamento.
 
 ![Créditos e cobrança](capturas/creditos-1440.png)
 
@@ -142,6 +141,10 @@ capturas/   prints 1440/390
 | `KADRA_POLL_MS` | `4000` | intervalo do polling de reserva (ms) |
 | `KADRA_SEED` | `1` | `0` desliga a conta semeada e as cenas de exemplo no boot |
 | `SESSION_SECRET` | dev | troque em produção |
+| `STRIPE_SECRET_KEY` | vazio | Stripe Checkout para venda de créditos |
+| `STRIPE_WEBHOOK_SECRET` | vazio | segredo de assinatura de `/api/webhooks/stripe` (`checkout.session.completed`, `checkout.session.async_payment_succeeded`) |
+| `PAYMENT_PROVIDER` | vazio | opcional; `stripe` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | vazio (`SMTP_PORT` `587`) | e-mail de recuperação de senha; o link usa `PUBLIC_URL` |
 
 Identidade e decisões de design: [docs/identidade.md](docs/identidade.md).
 Arquitetura e fluxo da fila: [docs/arquitetura.md](docs/arquitetura.md).

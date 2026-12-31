@@ -77,8 +77,7 @@ sequenceDiagram
 
 Reached from the account menu. Single (10 credits), Creator (60) and Studio
 (200) one-off packs: Pix, boleto or card in 1–12 installments (minimum R$ 5),
-half now and the rest in 7 days, billing history and printable receipt. No
-payment gateway is connected: orders are recorded and **no money is charged**.
+half now and the rest in 7 days, billing history and printable receipt. Credits are sold through Stripe Checkout and added after a signed webhook confirms payment. Without `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, purchases are unavailable. In test mode, a dialog explains how to simulate the payment.
 
 ![Credits & Billing](capturas/creditos-1440.png)
 
@@ -142,6 +141,10 @@ capturas/   1440/390 screenshots
 | `KADRA_POLL_MS` | `4000` | fallback polling interval in ms |
 | `KADRA_SEED` | `1` | `0` disables the seeded account and sample scenes on boot |
 | `SESSION_SECRET` | dev | change in production |
+| `STRIPE_SECRET_KEY` | empty | Stripe Checkout for credit sales |
+| `STRIPE_WEBHOOK_SECRET` | empty | signing secret for `/api/webhooks/stripe` (`checkout.session.completed`, `checkout.session.async_payment_succeeded`) |
+| `PAYMENT_PROVIDER` | empty | optional; `stripe` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | empty (`SMTP_PORT` `587`) | password recovery e-mail; the link uses `PUBLIC_URL` |
 
 Design identity and decisions: [docs/identidade.md](docs/identidade.md).
 Architecture and queue flow: [docs/arquitetura.md](docs/arquitetura.md).
